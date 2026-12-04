@@ -1,0 +1,112 @@
+name: build-ios
+
+on:
+  push:
+    branches: [main]
+    paths: ['Sources/**', 'Resources/**', 'Entitlements/**', 'project.yml', '.github/workflows/build.yml']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publicar release y fuente AltStore
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          ls /Applications | grep -i xcode || true
+          sudo xcode-select -s /Applications/Xcode_26.3.app || true
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen
+
+      - name: Build IPA (sin firmar)
+        run: |
+          xcodebuild \
+            -project Notas.xcodeproj \
+            -scheme Notas \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="0.1.${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build
+
+      - name: Empaquetar IPA
+        run: |
+          mkdir -p Payload
+          cp -R "build/Build/Products/Release-iphoneos/Notas.app" Payload/
+          APP="Payload/Notas.app"
+          # Firma ad-hoc solo para embeber los entitlements; AltStore vuelve a firmar al instalar.
+          codesign --force --sign "-" --entitlements Entitlements/Share.entitlements "$APP/PlugIns/NotasShare.appex"
+          codesign --force --sign "-" --entitlements Entitlements/App.entitlements "$APP"
+          for X in "$APP" "$APP/PlugIns/NotasShare.appex"; do
+            if ! codesign -d --entitlements :- "$X" 2>/dev/null | grep -q application-groups; then
+              echo "FALTAN entitlements de App Group en $X"; exit 1
+            fi
+          done
+          ls "$APP" | head -30
+          zip -r -q Notas.ipa Payload
+          ls -lh Notas.ipa
+
+      - name: Guardar IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: notas-ipa
+          path: Notas.ipa
+
+      - name: Publicar release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          gh release create "$TAG" Notas.ipa --title "Notas $TAG" --notes "Build automática ${{ github.run_number }}"
+          for i in 1 2 3 4 5; do
+            if curl -sfL -o /dev/null "https://github.com/Pradaxa/Notas/releases/download/$TAG/Notas.ipa"; then
+              echo "Asset descargable OK"; break
+            fi
+            echo "Asset no descargable (intento $i), re-subiendo"
+            gh release upload "$TAG" Notas.ipa --clobber
+            sleep 10
+            if [ "$i" = 5 ]; then exit 1; fi
+          done
+
+      - name: Actualizar fuente AltStore
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          TAG="v0.1.${{ github.run_number }}"
+          VER="0.1.${{ github.run_number }}"
+          BUILD="${{ github.run_number }}"
+          SIZE=$(stat -f%z Notas.ipa)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          NEWAPP=$(jq -n \
+            --arg ver "$VER" --arg build "$BUILD" --arg date "$DATE" --argjson size "$SIZE" \
+            --arg url "https://github.com/Pradaxa/Notas/releases/download/$TAG/Notas.ipa" \
+            '{
+              name: "Notas",
+              bundleIdentifier: "com.pradaxa.notas",
+              developerName: "Pradaxa",
+              localizedDescription: "Tus tareas y notas con IA. Datos solo en tu iPhone.",
+              iconURL: "https://raw.githubusercontent.com/Pradaxa/Notas/main/altstore/icon.png",
+              tintColor: "F5A623",
+              versions: [{version: $ver, buildVersion: $build, date: $date, downloadURL: $url, size: $size, minOSVersion: "17.0"}]
+            }')
+          jq --argjson app "$NEWAPP" \
+            '.apps = ([.apps[]? | select(.bundleIdentifier != "com.pradaxa.notas")] + [$app])' \
+            altstore/source.json > altstore/source.json.tmp && mv altstore/source.json.tmp altstore/source.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add altstore/source.json
+          git commit -m "AltStore source $TAG [skip ci]" || echo "sin cambios"
+          git pull --rebase
+          git push
