@@ -557,7 +557,7 @@ struct EditSheet: View {
                 .shadow(color: Color.black.opacity(0.25), radius: 30, y: 10)
                 .padding(24)
             }
-            .transition(.opacity)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
         }
     }
 

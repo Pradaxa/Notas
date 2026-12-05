@@ -106,22 +106,28 @@ struct DetailView: View {
     @State private var doneOpen = false
     @State private var doneN = 5
     @State private var newItem = ""
+    @State private var cornerR: CGFloat = 28
     @FocusState private var addFocused: Bool
 
     var card: Card? { store.card(cardId) }
     var colors: (bg: Color, accent: Color) { Theme.cardColors(card?.color ?? "peach", dark: dark) }
 
+    func close() {
+        withAnimation(Anim.ease) { cornerR = 28 }
+        onClose()
+    }
+
     var body: some View {
         if let card = card {
             ZStack(alignment: .top) {
-                Rectangle()
+                RoundedRectangle(cornerRadius: max(cornerR, dragX > 0 ? min(dragX / 3, 36) : 0), style: .continuous)
                     .fill(colors.bg)
                     .matchedGeometryEffect(id: card.id, in: ns, isSource: false)
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     HStack {
-                        Button(action: onClose) {
+                        Button(action: close) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(Theme.cardText(dark))
@@ -166,11 +172,14 @@ struct DetailView: View {
                 }
                 .offset(x: dragX * 0.2)
             }
-            .cornerRadius(dragX > 0 ? min(dragX / 3, 36) : 0)
+            .cornerRadius(max(cornerR, dragX > 0 ? min(dragX / 3, 36) : 0))
             .offset(x: max(0, dragX))
             .scaleEffect(dragX > 0 ? 1 - min(dragX / UIScreen.main.bounds.width, 1) * 0.08 : 1)
             .simultaneousGesture(edgeSwipe)
-            .onAppear { titleText = card.title }
+            .onAppear {
+                titleText = card.title
+                withAnimation(Anim.ease) { cornerR = 0 }
+            }
             .onChange(of: card.title) { t in if titleText != t { titleText = t } }
         }
     }
@@ -185,7 +194,7 @@ struct DetailView: View {
             .onEnded { _ in
                 if dragX > 90 {
                     dragX = 0
-                    onClose()
+                    close()
                 } else {
                     withAnimation(Anim.spring) { dragX = 0 }
                 }
@@ -206,6 +215,7 @@ struct DetailView: View {
             }
             ForEach(open) { item in
                 ItemRow(cardId: card.id, item: item, accent: colors.accent, bg: colors.bg, dark: dark)
+                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
             }
             addRow(card)
             if !done.isEmpty {
@@ -226,6 +236,7 @@ struct DetailView: View {
                 if doneOpen {
                     ForEach(done.prefix(doneN)) { item in
                         ItemRow(cardId: card.id, item: item, accent: colors.accent, bg: colors.bg, dark: dark)
+                            .transition(.opacity.combined(with: .scale(scale: 0.95)))
                     }
                     if done.count > doneN {
                         Button("Ver \(min(5, done.count - doneN)) más") {
@@ -451,6 +462,7 @@ struct NoteContent: View {
         LazyVStack(alignment: .leading, spacing: 8) {
             ForEach(card.blocks) { block in
                 BlockView(cardId: card.id, block: block, dark: dark, onViewImage: onViewImage)
+                    .transition(.opacity)
             }
             if linkMode {
                 HStack(spacing: 10) {

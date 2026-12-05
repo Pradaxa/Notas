@@ -72,6 +72,7 @@ struct HomeView: View {
     @Namespace private var ns
 
     @State private var drawerP: CGFloat = 0
+    @State private var splash = true
 
     @State private var draggingId: String? = nil
     @State private var dragPoint: CGPoint = .zero
@@ -164,6 +165,28 @@ struct HomeView: View {
                     ToastView(msg: t, dark: dark)
                         .zIndex(60)
                 }
+
+                if splash {
+                    ZStack {
+                        Theme.background(dark).ignoresSafeArea()
+                        HStack(spacing: 14) {
+                            Image("LaunchIcon")
+                                .resizable()
+                                .frame(width: 54, height: 54)
+                                .cornerRadius(13)
+                            Text("Notas")
+                                .font(AppFont.jostTitle(44))
+                                .foregroundColor(Theme.fg(dark))
+                        }
+                    }
+                    .zIndex(100)
+                    .transition(.opacity)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            withAnimation(.easeOut(duration: 0.4)) { splash = false }
+                        }
+                    }
+                }
             }
             .simultaneousGesture(drawerEdgeDrag)
         }
@@ -251,9 +274,8 @@ struct HomeView: View {
         .zIndex(isDragging ? 20 : 0)
         .opacity(isOpen ? 0 : 1)
         .modifier(Wiggle(active: editing && !isDragging))
-        .animation(Anim.ease, value: origins)
-        .animation(Anim.easeShort, value: size)
         .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
         .gesture(reorderDrag(card), isEnabled: editing)
         .onTapGesture {
             if editing {

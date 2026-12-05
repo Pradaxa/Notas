@@ -167,8 +167,13 @@ struct DockView: View {
                 }
             }
             .frame(minHeight: 52)
-            .background(Theme.glass(dark))
-            .cornerRadius(26)
+            .background(
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    Theme.glass(dark).opacity(0.5)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            )
             .overlay(RoundedRectangle(cornerRadius: 26).stroke(Theme.line(dark), lineWidth: 1))
             .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
 
@@ -274,8 +279,13 @@ struct ThinkingPill: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
-        .background(Theme.glass(dark))
-        .cornerRadius(ai.pillAsk ? 22 : 99)
+        .background(
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Theme.glass(dark).opacity(0.5)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: ai.pillAsk ? 22 : 99, style: .continuous))
+        )
         .overlay(RoundedRectangle(cornerRadius: ai.pillAsk ? 22 : 99).stroke(Theme.line(dark), lineWidth: 1))
         .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
         .padding(.horizontal, 14)
@@ -331,6 +341,6 @@ struct ToastView: View {
         .padding(.horizontal, 14)
         .frame(maxHeight: .infinity, alignment: .bottom)
         .padding(.bottom, 84)
-        .transition(.opacity.combined(with: .scale(scale: 0.92)))
+        .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.92)))
     }
 }

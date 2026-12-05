@@ -116,8 +116,13 @@ struct RecordingBar: View {
             }
         }
         .padding(.horizontal, 8)
-        .background(Theme.glass(dark))
-        .cornerRadius(26)
+        .background(
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+                Theme.glass(dark).opacity(0.5)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        )
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(Theme.line(dark), lineWidth: 1))
         .onChange(of: recorder.level) { lv in
             withAnimation(.easeOut(duration: 0.08)) {
