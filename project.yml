@@ -18,19 +18,14 @@ targets:
       - path: Sources/App
       - path: Sources/Shared
       - path: Resources/Assets.xcassets
+      - path: Resources/Fonts
     dependencies:
       - target: NotasShare
+    info:
+      path: Sources/App/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pradaxa.notas
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: "Notas"
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait"
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Notas usa el micrófono para que dictes notas por voz."
-        INFOPLIST_KEY_NSCameraUsageDescription: "Notas usa la cámara para que adjuntes fotos."
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Notas usa tus fotos para que adjuntes imágenes."
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_ENTITLEMENTS: Entitlements/App.entitlements

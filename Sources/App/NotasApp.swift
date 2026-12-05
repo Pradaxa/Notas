@@ -2,14 +2,29 @@ import SwiftUI
 
 @main
 struct NotasApp: App {
+    @StateObject private var store: Store
+    @StateObject private var ai: AIController
+    @StateObject private var settings = AppSettings()
+    @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        let s = Store()
+        _store = StateObject(wrappedValue: s)
+        _ai = StateObject(wrappedValue: AIController(store: s))
+    }
+
     var body: some Scene {
         WindowGroup {
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.973, green: 0.949, blue: 0.914), Color(red: 0.949, green: 0.812, blue: 0.690)], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea()
-                Text("Notas")
-                    .font(.system(size: 36, weight: .bold).italic())
-            }
+            HomeView()
+                .environmentObject(store)
+                .environmentObject(ai)
+                .environmentObject(settings)
+                .onAppear { store.load() }
+                .onChange(of: scenePhase) { phase in
+                    if phase == .active {
+                        store.resetRecurring()
+                    }
+                }
         }
     }
 }

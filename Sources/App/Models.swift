@@ -50,12 +50,13 @@ struct Card: Codable, Identifiable, Equatable {
     var kind: String            // list | note
     var items: [Item] = []
     var blocks: [Block] = []
+    var locked: Bool = false
 
-    init(id: String = Uid.make(), title: String, emoji: String, color: String, size: String, kind: String, items: [Item] = [], blocks: [Block] = []) {
-        self.id = id; self.title = title; self.emoji = emoji; self.color = color; self.size = size; self.kind = kind; self.items = items; self.blocks = blocks
+    init(id: String = Uid.make(), title: String, emoji: String, color: String, size: String, kind: String, items: [Item] = [], blocks: [Block] = [], locked: Bool = false) {
+        self.id = id; self.title = title; self.emoji = emoji; self.color = color; self.size = size; self.kind = kind; self.items = items; self.blocks = blocks; self.locked = locked
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, emoji, color, size, kind, items, blocks }
+    enum CodingKeys: String, CodingKey { case id, title, emoji, color, size, kind, items, blocks, locked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -67,6 +68,7 @@ struct Card: Codable, Identifiable, Equatable {
         kind = (try? c.decode(String.self, forKey: .kind)) ?? "list"
         items = (try? c.decode([Item].self, forKey: .items)) ?? []
         blocks = (try? c.decode([Block].self, forKey: .blocks)) ?? []
+        locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
     }
 
     var isNote: Bool { kind == "note" }
@@ -120,5 +122,10 @@ enum Txt {
         guard let url = URL(string: fixURL(u)), var h = url.host else { return u }
         if h.hasPrefix("www.") { h = String(h.dropFirst(4)) }
         return h
+    }
+    static func firstEmoji(_ s: String, fallback: String = "📝") -> String {
+        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let g = trimmed.first(where: { !$0.isWhitespace }) else { return fallback }
+        return String(g)
     }
 }
