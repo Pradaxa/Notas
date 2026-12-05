@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import CoreText
 
 extension Color {
     init(hex: String) {
@@ -83,23 +84,23 @@ private extension UIFont {
         guard weight != .regular else { return self }
         // Hanken Grotesk empaquetada es variable (400-800): pedir la instancia por variación.
         let ct = CTFontCreateWithName(fontName as CFString, pointSize, nil)
-        var axes = CTFontCopyVariation(ct) as? [CFNumber: CFNumber] ?? [:]
-        if let list = CTFontCopyVariationAxes(ct) as? [[CFString: Any]] {
-            for a in list {
-                if let tag = a[kCTFontVariationAxisTagKey] as? Int, tag == 0x77676874,
-                   let id = a[kCTFontVariationAxisIdentifierKey] as? Int {
-                    let lo = (a[kCTFontVariationAxisMinimumValueKey] as? Double) ?? 400
-                    let hi = (a[kCTFontVariationAxisMaximumValueKey] as? Double) ?? 800
-                    let target = Double(weightToCss(weight))
-                    axes[id as CFNumber] = min(max(target, lo), hi) as CFNumber
-                }
+        guard let list = CTFontCopyVariationAxes(ct) as? [[CFString: Any]] else {
+            return .systemFont(ofSize: pointSize, weight: weight)
+        }
+        var axes: [CFNumber: CFNumber] = [:]
+        for a in list {
+            if let tag = a[kCTFontVariationAxisTagKey] as? Int, tag == 0x77676874,
+               let axisId = a[kCTFontVariationAxisIdentifierKey] as? Int {
+                let lo = (a[kCTFontVariationAxisMinimumValueKey] as? Double) ?? 400
+                let hi = (a[kCTFontVariationAxisMaximumValueKey] as? Double) ?? 800
+                let target = Double(weightToCss(weight))
+                axes[axisId as CFNumber] = min(max(target, lo), hi) as CFNumber
             }
         }
-        if !axes.isEmpty {
-            let varied = CTFontCreateCopyWithAttributes(ct, pointSize, nil, [kCTFontVariationAttribute: axes] as CFDictionary)
-            return varied as UIFont
-        }
-        return .systemFont(ofSize: pointSize, weight: weight)
+        guard !axes.isEmpty else { return .systemFont(ofSize: pointSize, weight: weight) }
+        let desc = CTFontDescriptorCreateWithAttributes([kCTFontVariationAttribute: axes] as CFDictionary)
+        let varied = CTFontCreateCopyWithAttributes(ct, pointSize, nil, desc)
+        return varied as UIFont
     }
     func weightToCss(_ w: UIFont.Weight) -> Int {
         switch w {
