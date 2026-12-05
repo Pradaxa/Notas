@@ -1,1 +1,25 @@
-{"name":"Notas","identifier":"com.pradaxa.notas.source","sourceURL":"https://raw.githubusercontent.com/Pradaxa/Notas/main/altstore/source.json","apps":[]}
+{
+  "name": "Notas",
+  "identifier": "com.pradaxa.notas.source",
+  "sourceURL": "https://raw.githubusercontent.com/Pradaxa/Notas/main/altstore/source.json",
+  "apps": [
+    {
+      "name": "Notas",
+      "bundleIdentifier": "com.pradaxa.notas",
+      "developerName": "Pradaxa",
+      "localizedDescription": "Tus tareas y notas con IA. Datos solo en tu iPhone.",
+      "iconURL": "https://raw.githubusercontent.com/Pradaxa/Notas/main/altstore/icon.png",
+      "tintColor": "F5A623",
+      "versions": [
+        {
+          "version": "0.1.2",
+          "buildVersion": "2",
+          "date": "2026-12-05T00:01:04Z",
+          "downloadURL": "https://github.com/Pradaxa/Notas/releases/download/v0.1.2/Notas.ipa",
+          "size": 451112,
+          "minOSVersion": "17.0"
+        }
+      ]
+    }
+  ]
+}
