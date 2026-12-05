@@ -12,6 +12,8 @@ struct ToastMsg: Equatable {
 final class Store: ObservableObject {
     @Published var cards: [Card] = []
     @Published var toast: ToastMsg? = nil
+    /// Tarjetas bloqueadas que ya se han desbloqueado con Face ID en esta sesión.
+    @Published var unlockedIds: Set<String> = []
 
     private var undoClosure: (() -> Void)? = nil
     private var toastTask: Task<Void, Never>? = nil

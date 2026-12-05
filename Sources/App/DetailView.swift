@@ -169,7 +169,7 @@ struct DetailView: View {
             .cornerRadius(dragX > 0 ? min(dragX / 3, 36) : 0)
             .offset(x: max(0, dragX))
             .scaleEffect(dragX > 0 ? 1 - min(dragX / UIScreen.main.bounds.width, 1) * 0.08 : 1)
-            .gesture(edgeSwipe)
+            .simultaneousGesture(edgeSwipe)
             .onAppear { titleText = card.title }
             .onChange(of: card.title) { t in if titleText != t { titleText = t } }
         }
