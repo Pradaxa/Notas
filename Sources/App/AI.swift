@@ -156,6 +156,7 @@ final class AIController: ObservableObject {
                 let ok = self.applyActions(res)
                 if !ok { self.store.showToast((res["say"] as? String) ?? "No encontré qué añadir") }
                 self.clearAttach()
+                self.indexImages()
             } catch GeminiError.noKey {
                 self.thinking(false)
                 self.store.showToast("Falta la clave de Gemini")
@@ -272,6 +273,46 @@ final class AIController: ObservableObject {
         let say = (res["say"] as? String) ?? "Añadido"
         store.showToast(say) { [weak self] in self?.store.restore(before) }
         return true
+    }
+
+    // MARK: - Indexar fotos (descripción para la búsqueda)
+
+    func indexImages(max: Int = 6) {
+        guard !Keychain.geminiKey().isEmpty else { return }
+        let todo = store.cards.flatMap { $0.blocks }.filter { $0.type == "image" && ($0.desc == nil || $0.desc?.isEmpty == true) }.prefix(max)
+        guard !todo.isEmpty else { return }
+        Task {
+            for b in todo {
+                guard let imgId = b.img, let data = try? Data(contentsOf: store.imgURL(imgId)) else { continue }
+                let parts: [[String: Any]] = [
+                    ["inline_data": ["mime_type": "image/jpeg", "data": data.base64EncodedString()]],
+                    ["text": "Describe esta imagen para poder encontrarla después con una búsqueda."]
+                ]
+                if let res = try? await Gemini.call(parts: parts, system: Prompts.describeSystem),
+                   let d = res["d"] as? String {
+                    store.setBlockDesc(blockId: b.id, desc: String(d.prefix(600)))
+                }
+            }
+        }
+    }
+
+    // MARK: - Bandeja de Compartir y Atajos
+
+    func processInbox() {
+        let items = Shared.takeInbox()
+        guard !items.isEmpty else { return }
+        Task {
+            for it in items {
+                let text = (it["text"] as? String) ?? ""
+                if let b64 = it["image"] as? String, let data = Data(base64Encoded: b64), let img = UIImage(data: data) {
+                    setAttach(img)
+                }
+                if text.isEmpty && attach == nil { continue }
+                submit(text: text)
+                while busy { try? await Task.sleep(nanoseconds: 300_000_000) }
+                clearAttach()
+            }
+        }
     }
 
     // MARK: - Búsqueda con IA

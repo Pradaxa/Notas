@@ -19,10 +19,14 @@ struct NotasApp: App {
                 .environmentObject(store)
                 .environmentObject(ai)
                 .environmentObject(settings)
-                .onAppear { store.load() }
+                .onAppear {
+                    store.load()
+                    ai.processInbox()
+                }
                 .onChange(of: scenePhase) { phase in
                     if phase == .active {
                         store.resetRecurring()
+                        ai.processInbox()
                     }
                 }
         }

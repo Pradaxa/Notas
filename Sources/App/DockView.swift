@@ -93,10 +93,35 @@ struct DockView: View {
     @State private var text = ""
     @State private var textHeight: CGFloat = 24
     @State private var photoItem: PhotosPickerItem? = nil
+    @StateObject private var recorder = VoiceRecorder()
 
     var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || ai.attach != nil }
 
     var body: some View {
+        Group {
+            if recorder.recording {
+                RecordingBar(recorder: recorder, dark: dark,
+                             onCancel: { recorder.stop(send: false) },
+                             onSend: { recorder.stop(send: true) })
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            } else {
+                normalBar
+            }
+        }
+        .onAppear {
+            recorder.onFinish = { b64 in
+                if let b64 {
+                    ai.submit(text: "", audio: ("audio/wav", b64))
+                } else {
+                    store.showToast("Muy corto, inténtalo otra vez")
+                }
+            }
+        }
+    }
+
+    var normalBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
             HStack(alignment: .bottom, spacing: 2) {
                 photoButton
@@ -147,9 +172,7 @@ struct DockView: View {
             .overlay(RoundedRectangle(cornerRadius: 26).stroke(Theme.line(dark), lineWidth: 1))
             .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
 
-            Button(action: {
-                store.showToast("La voz llega en la próxima actualización de la app nativa")
-            }) {
+            Button(action: startRecording) {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20))
                     .foregroundColor(Theme.bg1(dark))
@@ -213,6 +236,20 @@ struct DockView: View {
         let t = text
         withAnimation(.easeOut(duration: 0.15)) { text = "" }
         ai.submit(text: t)
+    }
+
+    func startRecording() {
+        if Keychain.geminiKey().isEmpty {
+            store.showToast("Falta la clave de Gemini, ponla en Ajustes")
+            return
+        }
+        recorder.requestPermission { ok in
+            if ok {
+                if !recorder.start() { store.showToast("No pude grabar") }
+            } else {
+                store.showToast("No tengo permiso del micrófono")
+            }
+        }
     }
 }
 

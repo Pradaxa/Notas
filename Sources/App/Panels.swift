@@ -1,4 +1,15 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Compartir archivo
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
 
 // MARK: - Cajón lateral
 
@@ -280,6 +291,9 @@ struct SettingsPane: View {
 
     @State private var key = ""
     @State private var keyMsg = ""
+    @State private var exportURL: URL? = nil
+    @State private var showImporter = false
+    @State private var bkMsg = ""
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -329,6 +343,25 @@ struct SettingsPane: View {
                         }
                         .padding(.top, 6)
                     }
+                    GroupBox(label: Text("💾 Copia de seguridad").font(AppFont.body(16, weight: .bold))) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Tus notas solo viven en este móvil. Exporta un archivo de vez en cuando por si lo pierdes.")
+                                .font(AppFont.body(14))
+                                .foregroundColor(Theme.fg(dark).opacity(0.7))
+                            HStack(spacing: 10) {
+                                Button("Exportar") { exportURL = store.exportFile() }
+                                    .buttonStyle(SheetButtonStyle(primary: true, dark: dark))
+                                Button("Importar") { showImporter = true }
+                                    .buttonStyle(SheetButtonStyle(primary: false, dark: dark))
+                            }
+                            if !bkMsg.isEmpty {
+                                Text(bkMsg)
+                                    .font(AppFont.body(13, weight: .semibold))
+                                    .foregroundColor(Theme.fg(dark).opacity(0.7))
+                            }
+                        }
+                        .padding(.top, 6)
+                    }
                     GroupBox(label: Text("🌓 Apariencia").font(AppFont.body(16, weight: .bold))) {
                         HStack {
                             Text("Modo oscuro")
@@ -356,6 +389,15 @@ struct SettingsPane: View {
             .background(Theme.background(dark).opacity(0.97).ignoresSafeArea())
         }
         .onAppear { key = Keychain.geminiKey() }
+        .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
+        .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                bkMsg = store.importFile(url) ? "Importada ✓" : "Ese archivo no vale"
+            case .failure:
+                bkMsg = "No se pudo abrir el archivo"
+            }
+        }
         .transition(.opacity)
     }
 

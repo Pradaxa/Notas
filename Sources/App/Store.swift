@@ -320,6 +320,69 @@ final class Store: ObservableObject {
         save()
     }
 
+    func setBlockDesc(blockId: String, desc: String) {
+        for ci in cards.indices {
+            if let bi = cards[ci].blocks.firstIndex(where: { $0.id == blockId }) {
+                cards[ci].blocks[bi].desc = desc
+                save()
+                return
+            }
+        }
+    }
+
+    // MARK: - Exportar / importar
+
+    func exportFile() -> URL? {
+        var images: [String: String] = [:]
+        for c in cards {
+            for b in c.blocks where b.type == "image" {
+                if let img = b.img, let data = try? Data(contentsOf: imgURL(img)) {
+                    images[img] = "data:image/jpeg;base64," + data.base64EncodedString()
+                }
+            }
+        }
+        guard let cardsData = try? JSONEncoder().encode(cards),
+              let cardsObj = try? JSONSerialization.jsonObject(with: cardsData) else { return nil }
+        let obj: [String: Any] = [
+            "app": "notas",
+            "v": 2,
+            "exportado": ISO8601DateFormatter().string(from: Date()),
+            "cards": cardsObj,
+            "images": images
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj, options: .prettyPrinted) else { return nil }
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("notas-\(df.string(from: Date())).json")
+        do { try data.write(to: url, options: .atomic); return url } catch { return nil }
+    }
+
+    @discardableResult
+    func importFile(_ url: URL) -> Bool {
+        let accessing = url.startAccessingSecurityScopedResource()
+        defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let cardsArr = obj["cards"] else { return false }
+        let before = snapshot()
+        // imágenes embebidas como data URL
+        if let images = obj["images"] as? [String: String] {
+            for (imgId, dataURL) in images {
+                guard let comma = dataURL.firstIndex(of: ",") else { continue }
+                let b64 = String(dataURL[dataURL.index(after: comma)...])
+                if let d = Data(base64Encoded: b64) { _ = saveImage(d, id: imgId) }
+            }
+        }
+        guard let cardsData = try? JSONSerialization.data(withJSONObject: cardsArr),
+              let imported = try? JSONDecoder().decode([Card].self, from: cardsData) else { return false }
+        cards = imported
+        for i in cards.indices { ensureBlocks(&cards[i]) }
+        save()
+        showToast("Copia importada")
+        _ = before
+        return true
+    }
+
     func convertKind(id: String, to kind: String) {
         guard let ci = idx(id), cards[ci].kind != kind else { return }
         ensureBlocks(&cards[ci])
