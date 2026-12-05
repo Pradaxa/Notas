@@ -279,7 +279,9 @@ final class AIController: ObservableObject {
 
     func indexImages(max: Int = 6) {
         guard !Keychain.geminiKey().isEmpty else { return }
-        let todo = store.cards.flatMap { $0.blocks }.filter { $0.type == "image" && ($0.desc == nil || $0.desc?.isEmpty == true) }.prefix(max)
+        let blocks = store.cards.flatMap { c -> [Block] in c.blocks }
+        let filtered = blocks.filter { b in b.type == "image" && (b.desc ?? "").isEmpty }
+        let todo = filtered.prefix(max)
         guard !todo.isEmpty else { return }
         Task {
             for b in todo {

@@ -11,6 +11,11 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+struct ShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 // MARK: - Cajón lateral
 
 struct DrawerView: View {
@@ -291,7 +296,7 @@ struct SettingsPane: View {
 
     @State private var key = ""
     @State private var keyMsg = ""
-    @State private var exportURL: URL? = nil
+    @State private var exportItem: ShareItem? = nil
     @State private var showImporter = false
     @State private var bkMsg = ""
 
@@ -349,7 +354,9 @@ struct SettingsPane: View {
                                 .font(AppFont.body(14))
                                 .foregroundColor(Theme.fg(dark).opacity(0.7))
                             HStack(spacing: 10) {
-                                Button("Exportar") { exportURL = store.exportFile() }
+                                Button("Exportar") {
+                                    if let u = store.exportFile() { exportItem = ShareItem(url: u) }
+                                }
                                     .buttonStyle(SheetButtonStyle(primary: true, dark: dark))
                                 Button("Importar") { showImporter = true }
                                     .buttonStyle(SheetButtonStyle(primary: false, dark: dark))
@@ -389,7 +396,7 @@ struct SettingsPane: View {
             .background(Theme.background(dark).opacity(0.97).ignoresSafeArea())
         }
         .onAppear { key = Keychain.geminiKey() }
-        .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
+        .sheet(item: $exportItem) { item in ShareSheet(items: [item.url]) }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json]) { result in
             switch result {
             case .success(let url):
