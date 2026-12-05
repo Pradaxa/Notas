@@ -12,11 +12,11 @@
       "tintColor": "F5A623",
       "versions": [
         {
-          "version": "0.1.12",
-          "buildVersion": "12",
-          "date": "2026-12-05T00:42:47Z",
-          "downloadURL": "https://github.com/Pradaxa/Notas/releases/download/v0.1.12/Notas.ipa",
-          "size": 1215640,
+          "version": "0.1.15",
+          "buildVersion": "15",
+          "date": "2026-12-05T02:52:12Z",
+          "downloadURL": "https://github.com/Pradaxa/Notas/releases/download/v0.1.15/Notas.ipa",
+          "size": 1216223,
           "minOSVersion": "17.0"
         }
       ]
