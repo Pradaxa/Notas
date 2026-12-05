@@ -89,13 +89,13 @@ private extension UIFont {
         }
         var axes: [CFNumber: CFNumber] = [:]
         for a in list {
-            if let tag = a[kCTFontVariationAxisTagKey] as? Int, tag == 0x77676874,
-               let axisId = a[kCTFontVariationAxisIdentifierKey] as? Int {
-                let lo = (a[kCTFontVariationAxisMinimumValueKey] as? Double) ?? 400
-                let hi = (a[kCTFontVariationAxisMaximumValueKey] as? Double) ?? 800
-                let target = Double(weightToCss(weight))
-                axes[axisId as CFNumber] = min(max(target, lo), hi) as CFNumber
-            }
+            let name = a[kCTFontVariationAxisNameKey] as? String ?? ""
+            guard name == "Weight" || list.count == 1,
+                  let axisId = a[kCTFontVariationAxisIdentifierKey] as? Int else { continue }
+            let lo = (a[kCTFontVariationAxisMinimumValueKey] as? Double) ?? 400
+            let hi = (a[kCTFontVariationAxisMaximumValueKey] as? Double) ?? 800
+            let target = Double(weightToCss(weight))
+            axes[axisId as CFNumber] = min(max(target, lo), hi) as CFNumber
         }
         guard !axes.isEmpty else { return .systemFont(ofSize: pointSize, weight: weight) }
         let desc = CTFontDescriptorCreateWithAttributes([kCTFontVariationAttribute: axes] as CFDictionary)
