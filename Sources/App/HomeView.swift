@@ -180,27 +180,28 @@ struct HomeView: View {
                 }
                 .accessibilityHidden(menuOpen)
                 .allowsHitTesting(!menuOpen)
-                .overlay {
-                    if menuOpen {
-                        Button { setMenu(false) } label: {
-                            Color.black.opacity(0.23).ignoresSafeArea().contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Cerrar menú")
-                        .accessibilityIdentifier("close-drawer")
-                        .gesture(DragGesture(minimumDistance: 15)
-                            .onChanged { value in
-                                let t = value.translation
-                                guard !reduceMotion else { return }
-                                drawerDrag = abs(t.width) > abs(t.height) * 1.4 ? min(0, t.width) : 0
-                            }
-                            .onEnded { value in
-                                let t = value.translation
-                                setMenu(!(t.width < -55 && abs(t.width) > abs(t.height) * 1.4))
-                            })
-                    }
-                }
                 .offset(x: reveal)
+                if menuOpen {
+                    Button { setMenu(false) } label: {
+                        Rectangle().fill(.black.opacity(0.23))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cerrar menú")
+                    .accessibilityIdentifier("close-drawer")
+                    .frame(width: max(0, geo.size.width - reveal), height: geo.size.height)
+                    .offset(x: reveal)
+                    .simultaneousGesture(DragGesture(minimumDistance: 15, coordinateSpace: .global)
+                        .onChanged { value in
+                            guard !reduceMotion else { return }
+                            let t = value.translation
+                            drawerDrag = abs(t.width) > abs(t.height) * 1.4 ? min(0, t.width) : 0
+                        }
+                        .onEnded { value in
+                            let t = value.translation
+                            setMenu(!(t.width < -55 && abs(t.width) > abs(t.height) * 1.4))
+                        })
+                }
             }
             .background(EdgePanView(active: !editing && !keyboardOpen && !menuOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen) { progress, finished in
                 if let completed = finished {
@@ -304,17 +305,19 @@ struct HomeView: View {
                 .frame(width: preview.width, height: preview.height)
                 .contentShape(RoundedRectangle(cornerRadius: 24))
                 .gesture(reorderDrag(card), isEnabled: editing && resizingId == nil)
-                .onTapGesture {
-                    if editing { editId = card.id } else { openId = card.id }
-                }
-                .onLongPressGesture(minimumDuration: 0.45) {
-                    if !editing {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
-                            editing = true
+                .gesture(LongPressGesture(minimumDuration: 0.45).exclusively(before: TapGesture())
+                    .onEnded { result in
+                        switch result {
+                        case .first:
+                            guard !editing else { return }
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
+                                editing = true
+                            }
+                        case .second:
+                            if editing { editId = card.id } else { openId = card.id }
                         }
-                    }
-                }
+                    })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("home-card-\(card.title)")
             if editing {
@@ -583,7 +586,8 @@ struct NotesDrawer: View {
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) var scheme
     @State private var dragId: String?
-    @State private var lastDropTarget: String?
+    @State private var rowBounds: [String: CGRect] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         List {
@@ -617,11 +621,13 @@ struct NotesDrawer: View {
                             guard let from = store.cards.firstIndex(where: { $0.id == card.id }) else { return }
                             store.moveCard(from: from, to: from + (direction == .increment ? -1 : 1))
                         }
-                        .onDrag {
-                            dragId = card.id
-                            lastDropTarget = nil
-                            return NSItemProvider(object: card.id as NSString)
-                        }
+                        .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("drawer-list"))
+                            .onChanged { value in
+                                if dragId == nil { dragId = card.id }
+                                guard dragId == card.id else { return }
+                                reorder(card.id, at: value.location.y)
+                            }
+                            .onEnded { _ in dragId = nil })
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 7))
                 .listRowBackground(Color.clear)
@@ -632,39 +638,41 @@ struct NotesDrawer: View {
                     }
                     .accessibilityLabel("Eliminar")
                 }
-                .onDrop(of: [.text], delegate: DrawerDropDelegate(
-                    target: card, dragId: $dragId, lastDropTarget: $lastDropTarget, store: store))
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: DrawerRowBounds.self,
+                                               value: [card.id: proxy.frame(in: .named("drawer-list"))])
+                    }
+                }
             }
         }
         .listStyle(.plain)
+        .coordinateSpace(name: "drawer-list")
+        .onPreferenceChange(DrawerRowBounds.self) { rowBounds = $0 }
         .scrollContentBackground(.hidden)
         .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef")).ignoresSafeArea())
     }
+
+    private func reorder(_ dragged: String, at y: CGFloat) {
+        guard let from = store.cards.firstIndex(where: { $0.id == dragged }),
+              let source = rowBounds[dragged] else { return }
+        let eligible = rowBounds.filter { id, box in
+            id != dragged && (y < source.midY ? box.midY < source.midY && y <= box.midY
+                                              : box.midY > source.midY && y >= box.midY)
+        }
+        guard let target = eligible.min(by: { abs(y - $0.value.midY) < abs(y - $1.value.midY) }),
+              let to = store.cards.firstIndex(where: { $0.id == target.key }) else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+            store.moveCard(from: from, to: to, animate: false)
+        }
+    }
 }
 
-struct DrawerDropDelegate: DropDelegate {
-    let target: Card
-    @Binding var dragId: String?
-    @Binding var lastDropTarget: String?
-    let store: Store
-
-    func validateDrop(info: DropInfo) -> Bool { dragId != nil }
-
-    func dropEntered(info: DropInfo) {
-        guard let dragId, dragId != target.id, lastDropTarget != target.id,
-              let from = store.cards.firstIndex(where: { $0.id == dragId }),
-              let to = store.cards.firstIndex(where: { $0.id == target.id }) else { return }
-        lastDropTarget = target.id
-        store.moveCard(from: from, to: to)
+private struct DrawerRowBounds: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
     }
-
-    func performDrop(info: DropInfo) -> Bool {
-        dragId = nil
-        lastDropTarget = nil
-        return true
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 }
 
 // Gesto nativo de borde de pantalla (UIKit): solo borde izquierdo,

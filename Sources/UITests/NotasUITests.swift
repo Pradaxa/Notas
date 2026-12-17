@@ -41,8 +41,8 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(app.buttons["drawer-card-Hoy"].isHittable)
         shot(app, "03-cajon-gesto-borde")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.4)).tap()
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        XCTAssertTrue(menu.isHittable)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)], timeout: 6)
+        XCTAssertFalse(close.exists)
     }
 
     func testAjustesYDatos() {
@@ -117,7 +117,7 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let destination = hoy.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.35))
-        grip.press(forDuration: 0.7, thenDragTo: destination)
+        grip.press(forDuration: 0.06, thenDragTo: destination)
         XCTAssertLessThan(ideas.frame.minY, hoy.frame.minY)
         shot(app, "09-cajon-reordenado")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()

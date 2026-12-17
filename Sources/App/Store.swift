@@ -168,12 +168,13 @@ final class Store: ObservableObject {
         undoSnapshot = before
         showToast("Nota eliminada")
     }
-    func moveCard(from: Int, to: Int) {
+    func moveCard(from: Int, to: Int, animate: Bool = true) {
         guard from != to, cards.indices.contains(from), cards.indices.contains(to) else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
-            let c = cards.remove(at: from)
-            cards.insert(c, at: to)
-        }
+        var reordered = cards
+        let moved = reordered.remove(at: from)
+        reordered.insert(moved, at: to)
+        if animate { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = reordered } }
+        else { cards = reordered }
         save()
     }
 
