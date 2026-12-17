@@ -15,6 +15,43 @@ struct CardIcon: View {
     }
 }
 
+
+// Liquid Glass con fallback: cristal real en iOS 26, material translúcido antes.
+struct GlassSurface: ViewModifier {
+    var radius: CGFloat = 24
+    var tint: Color = .white
+    var tintOpacity: Double = 0.35
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .background(tint.opacity(tintOpacity))
+                .glassEffect(.regular.tint(tint.opacity(0.25)), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                lineWidth: 1)
+                )
+        } else {
+            content
+                .background(.ultraThinMaterial)
+                .background(tint.opacity(tintOpacity))
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                lineWidth: 1)
+                )
+        }
+    }
+}
+extension View {
+    func glassSurface(radius: CGFloat = 24, tint: Color = .white, tintOpacity: Double = 0.35) -> some View {
+        modifier(GlassSurface(radius: radius, tint: tint, tintOpacity: tintOpacity))
+    }
+}
+
 // Colocación densa en rejilla de 2 columnas: 1x1, 2x1, 1x2.
 struct GridMetrics {
     let maxW: CGFloat
@@ -161,6 +198,7 @@ struct HomeView: View {
                 Button(action: { menuOpen = true }) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
                 }
                 Spacer()
                 Button(action: {
@@ -169,10 +207,12 @@ struct HomeView: View {
                 }) {
                     Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
                 }
                 Button(action: { settingsOpen = true }) {
                     Image(systemName: "gearshape").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
                 }
             }
         }
@@ -312,7 +352,14 @@ struct CardCell: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Palette.bg(card.color, dark: dark))
+                .fill(Palette.bg(card.color, dark: dark).opacity(0.78))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.1)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing),
+                                lineWidth: 1)
+                )
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     CardIcon(card: card)
@@ -619,8 +666,7 @@ struct DockView: View {
             .padding(.horizontal, 22)
             .padding(.top, 16)
             .padding(.bottom, 14)
-            .background(boxWhite)
-            .cornerRadius(34)
+            .glassSurface(radius: 34, tint: boxWhite, tintOpacity: 0.82)
             .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
         }
         .padding(.horizontal, 12)
