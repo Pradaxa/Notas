@@ -747,28 +747,6 @@ struct DockView: View {
             || (mode == 0 && (ai.attach != nil || ai.draftHasVideo))
     }
 
-    // Lista tipo WhatsApp: "- algo" + enter -> nueva línea con "• ".
-    // Enter en un punto vacío cierra la lista.
-    func listify(old: String, new: String) -> String {
-        guard new.count == old.count + 1 else { return new }
-        let o = Array(old), n = Array(new)
-        var i = 0
-        while i < o.count && o[i] == n[i] { i += 1 }
-        guard i < n.count, n[i] == "\n" else { return new }
-        let before = String(n[..<i])
-        let line = before.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed == "-" || trimmed == "•" {
-            var out = Array(before.dropLast(line.count))
-            out += Array(n[(i + 1)...])
-            return String(out)
-        }
-        if line.hasPrefix("- ") || line.hasPrefix("• ") {
-            return String(n[...i]) + "• " + String(n[(i + 1)...])
-        }
-        return new
-    }
-
     var body: some View {
         VStack(spacing: 8) {
             if mode == 0 && ai.draftHasVideo {
@@ -805,9 +783,8 @@ struct DockView: View {
                         }
                         TextField("", text: mode == 0
                             ? Binding(get: { ai.draftText },
-                                      set: { ai.draftText = listify(old: ai.draftText, new: $0) })
-                            : Binding(get: { text },
-                                      set: { text = listify(old: text, new: $0) }),
+                                      set: { ai.draftText = ListContinuation.applying(to: $0, previous: ai.draftText) })
+                            : $text,
                                   axis: .vertical)
                             .font(.system(size: 17))
                             .foregroundColor(.black)

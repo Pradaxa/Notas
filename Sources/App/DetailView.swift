@@ -417,7 +417,10 @@ struct BlockView: View {
                 deleteButtonPlain
             }
         default:
-            TextEditor(text: $text)
+            TextEditor(text: Binding(get: { text }, set: {
+                text = ListContinuation.applying(to: $0, previous: text)
+            }))
+                .accessibilityIdentifier("note-block-editor")
                 .font(.system(size: 17))
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)

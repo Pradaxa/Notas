@@ -155,6 +155,17 @@ final class NotasUITests: XCTestCase {
         wait(for: [check], timeout: 12)
     }
 
+    func testEnterContinuaGuionYNoCambiaTextoNormal() {
+        let app = launchFreshApp()
+        let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Normal\nOtra línea\n- Pan\n")
+        assertComposer("Normal\nOtra línea\n- Pan\n- ", composer: composer)
+        composer.typeText("Leche\n\n")
+        assertComposer("Normal\nOtra línea\n- Pan\n- Leche\n", composer: composer)
+    }
+
     private func launchFreshApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString

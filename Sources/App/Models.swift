@@ -100,3 +100,27 @@ enum Txt {
             || l.contains(".mp4?") || l.contains(".mov?")
     }
 }
+
+/// Al insertar un solo salto de línea se conserva la marca de la lista.
+/// No toca el texto normal, los pegados ni las sustituciones de varias letras.
+enum ListContinuation {
+    static func applying(to next: String, previous: String) -> String {
+        let old = Array(previous), new = Array(next)
+        guard new.count == old.count + 1 else { return next }
+        var at = 0
+        while at < old.count && old[at] == new[at] { at += 1 }
+        guard new[at] == "\n", old[at...].elementsEqual(new[(at + 1)...]) else { return next }
+        let before = String(new[..<at])
+        let after = String(new[(at + 1)...])
+        let line = before.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let indent = line.prefix { $0 == " " || $0 == "\t" }
+        let content = line.dropFirst(indent.count)
+        guard let mark = content.first, mark == "-" || mark == "•",
+              content.count == 1 || content.dropFirst().first == " " else { return next }
+        if content.dropFirst().allSatisfy({ $0.isWhitespace }) {
+            // Enter sobre una marca vacía termina la lista.
+            return String(before.dropLast(line.count)) + (after.isEmpty ? "" : after)
+        }
+        return before + "\n" + indent + String(mark) + " " + after
+    }
+}
