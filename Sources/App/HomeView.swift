@@ -125,7 +125,6 @@ struct HomeView: View {
                         .ignoresSafeArea()
                         .animation(.easeOut(duration: 0.3), value: editing)
                     VStack(spacing: 0) {
-                        topBar
                         ScrollView {
                             ZStack(alignment: .topLeading) {
                                 Color.clear.frame(width: maxW, height: placed.height)
@@ -138,6 +137,7 @@ struct HomeView: View {
                             .coordinateSpace(name: "grid")
                             .frame(width: maxW, height: placed.height)
                             .frame(maxWidth: .infinity)
+                            .padding(.top, 57)
                         }
                         .scrollDisabled(editing)
                     }
@@ -170,6 +170,7 @@ struct HomeView: View {
                         }
                         DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
                     }
+                    topBar
                 }
                 .accessibilityHidden(menuOpen)
                 .allowsHitTesting(!menuOpen)
@@ -230,10 +231,11 @@ struct HomeView: View {
         HStack(spacing: 8) {
             if editing {
                 Spacer()
-                Button("Listo") { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } }
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(minHeight: 44)
+                if #available(iOS 26.0, *) {
+                    doneButton.buttonStyle(.glass)
+                } else {
+                    doneButton.buttonStyle(.bordered)
+                }
             } else {
                 Button(action: { setMenu(true) }) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
@@ -251,6 +253,8 @@ struct HomeView: View {
                         .frame(width: 44, height: 44)
                         .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
+                .accessibilityLabel("Añadir nota")
+                .accessibilityIdentifier("add-note")
                 Button(action: { settingsOpen = true }) {
                     Image(systemName: "gearshape").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
@@ -265,79 +269,108 @@ struct HomeView: View {
         .frame(height: 54)
     }
 
+    private var doneButton: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85)) { editing = false }
+        } label: {
+            Text("Listo")
+                .font(.system(size: 16, weight: .semibold))
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("done-editing")
+    }
+
     func cell(_ card: Card, m: GridMetrics, origins: [String: CGPoint]) -> some View {
         let origin = origins[card.id] ?? .zero
         let base = m.size(for: card.size)
         let resizing = resizingId == card.id
-        // Mientras arrastra la esquina, la nota sigue al dedo entre 1x1 y 2x2,
-        // y al soltar encaja en 1x1, 2x1 o 1x2.
-        let preview = resizing
-            ? CGSize(width: min(max(base.width + resizeDelta.width, m.cw), 2 * m.cw + m.gap),
-                     height: min(max(base.height + resizeDelta.height, m.cw), 2 * m.cw + m.gap))
-            : base
+        let rightColumn = origin.x > 16 + m.cw / 2
+        let preview = resizing ? resizeSize(base: base, delta: resizeDelta, m: m, rightColumn: rightColumn) : base
+        let leading = rightColumn ? origin.x + base.width - preview.width : origin.x
         let dragging = draggingId == card.id
-        return ZStack(alignment: .bottomLeading) {
+        return ZStack(alignment: .bottomTrailing) {
             CardCell(card: card, dark: dark, editing: editing,
                      onDelete: { store.deleteCard(id: card.id) })
-            if editing {
-                // Zona de arrastre esquina inferior izquierda, como widgets iOS.
-                ZStack {
-                    Circle().fill(Color.white.opacity(0.9)).frame(width: 30, height: 30)
-                        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .bold)).foregroundColor(.black)
-                        .rotationEffect(.degrees(90))
+                .frame(width: preview.width, height: preview.height)
+                .contentShape(RoundedRectangle(cornerRadius: 24))
+                .gesture(reorderDrag(card), isEnabled: editing && resizingId == nil)
+                .onTapGesture {
+                    if editing { editId = card.id } else { openId = card.id }
                 }
-                .frame(width: 52, height: 52)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 1)
-                        .onChanged { v in
-                            if resizingId == nil {
-                                resizingId = card.id
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            }
-                            guard resizingId == card.id else { return }
-                            // La esquina es la inferior izquierda: arrastrar a la
-                            // izquierda ensancha, hacia abajo alarga.
-                            resizeDelta = CGSize(width: -v.translation.width,
-                                                 height: v.translation.height)
+                .onLongPressGesture(minimumDuration: 0.45) {
+                    if !editing {
+                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
+                            editing = true
                         }
-                        .onEnded { _ in
-                            let w = preview.width, h = preview.height
-                            let mid = m.cw * 1.5
-                            let target = (w > mid && h <= mid) ? "wide"
-                                : (h > mid && w <= mid) ? "tall"
-                                : (w > mid && h > mid) ? (w >= h ? "wide" : "tall") : "sq"
-                            if target != card.size {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            }
-                            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-                                resizingId = nil
-                                resizeDelta = .zero
-                            }
-                            store.updateCard(id: card.id, size: target)
-                        }
-                )
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("home-card-\(card.title)")
+            if editing {
+                resizeHandle(card, m: m, base: base, rightColumn: rightColumn)
+                    .offset(x: resizing && rightColumn ? base.width - preview.width : 0)
             }
         }
         .frame(width: preview.width, height: preview.height)
         .scaleEffect(dragging ? 1.05 : 1)
         .shadow(color: dragging || resizing ? .black.opacity(0.3) : .clear, radius: 18, y: 10)
-        .position(x: dragging ? dragPoint.x : origin.x + preview.width / 2,
+        .position(x: dragging ? dragPoint.x : leading + preview.width / 2,
                   y: dragging ? dragPoint.y : origin.y + preview.height / 2)
         .zIndex(dragging || resizing ? 20 : 0)
-        .modifier(Wiggle(active: editing && !dragging && !resizing))
-        .gesture(reorderDrag(card), isEnabled: editing && !resizing)
-        .onTapGesture {
-            if editing { editId = card.id } else { openId = card.id }
-        }
-        .onLongPressGesture(minimumDuration: 0.45) {
-            if !editing {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { editing = true }
+        .modifier(Wiggle(active: editing && !reduceMotion && !dragging && !resizing))
+    }
+
+    private func resizeSize(base: CGSize, delta: CGSize, m: GridMetrics, rightColumn: Bool) -> CGSize {
+        let maxSide = 2 * m.cw + m.gap
+        return CGSize(width: min(max(base.width + (rightColumn ? -delta.width : delta.width), m.cw), maxSide),
+                      height: min(max(base.height + delta.height, m.cw), maxSide))
+    }
+
+    private func resizeHandle(_ card: Card, m: GridMetrics, base: CGSize, rightColumn: Bool) -> some View {
+        Image(systemName: "arrow.up.left.and.arrow.down.right")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(Color(uiColor: .label))
+            .frame(width: 30, height: 30)
+            .glassSurface(radius: 15, tint: .white, tintOpacity: 0.3)
+            .frame(width: 48, height: 48)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Cambiar tamaño de \(card.title)")
+            .accessibilityIdentifier("resize-\(card.title)")
+            .accessibilityAdjustableAction { direction in
+                let choices = ["sq", "wide", "tall"]
+                guard let current = choices.firstIndex(of: card.size) else { return }
+                let next = direction == .increment ? current + 1 : current - 1
+                if choices.indices.contains(next) { store.updateCard(id: card.id, size: choices[next]) }
             }
-        }
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("grid"))
+                .onChanged { value in
+                    if resizingId == nil {
+                        resizingId = card.id
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    }
+                    guard resizingId == card.id else { return }
+                    resizeDelta = value.translation
+                }
+                .onEnded { value in
+                    guard resizingId == card.id else { return }
+                    let size = resizeSize(base: base, delta: value.translation, m: m, rightColumn: rightColumn)
+                    let target = ["sq", "wide", "tall"].min {
+                        distance(m.size(for: $0), size) < distance(m.size(for: $1), size)
+                    } ?? card.size
+                    if target != card.size { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.85)) {
+                        resizingId = nil
+                        resizeDelta = .zero
+                        if target != card.size { store.updateCard(id: card.id, size: target) }
+                    }
+                })
+    }
+
+    private func distance(_ a: CGSize, _ b: CGSize) -> CGFloat {
+        let dx = a.width - b.width, dy = a.height - b.height
+        return dx * dx + dy * dy
     }
 
     func reorderDrag(_ card: Card) -> some Gesture {

@@ -61,6 +61,42 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
     }
 
+    func testTiradorInferiorDerechoEncajaYPersiste() {
+        let app = XCUIApplication()
+        app.launch()
+        let card = app.descendants(matching: .any)["home-card-Compra"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        let initial = card.frame
+        card.press(forDuration: 0.7)
+        let done = app.buttons["done-editing"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        let handle = app.descendants(matching: .any)["resize-Compra"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(handle.frame.midX, card.frame.midX)
+        XCTAssertGreaterThan(handle.frame.midY, card.frame.midY)
+        shot(app, "05-tirador-y-listo")
+
+        let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grip.press(forDuration: 0.06, thenDragTo: grip.withOffset(CGVector(dx: initial.width * 0.7, dy: 0)))
+        XCTAssertGreaterThan(card.frame.width, initial.width * 1.7)
+        XCTAssertEqual(card.frame.height, initial.height, accuracy: 8)
+        shot(app, "06-nota-ancha")
+        let wideGrip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        wideGrip.press(forDuration: 0.06, thenDragTo: wideGrip.withOffset(CGVector(dx: -initial.width * 0.75, dy: 0)))
+        XCTAssertEqual(card.frame.width, initial.width, accuracy: 8)
+        let squareGrip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        squareGrip.press(forDuration: 0.06, thenDragTo: squareGrip.withOffset(CGVector(dx: 0, dy: initial.height * 0.75)))
+        XCTAssertGreaterThan(card.frame.height, initial.height * 1.7)
+        XCTAssertEqual(card.frame.width, initial.width, accuracy: 8)
+        shot(app, "07-nota-alta")
+        done.tap()
+        XCTAssertFalse(handle.exists)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(card.frame.height, initial.height * 1.7)
+    }
+
     private func shot(_ app: XCUIApplication, _ name: String) {
         let a = XCTAttachment(screenshot: app.screenshot())
         a.name = name
