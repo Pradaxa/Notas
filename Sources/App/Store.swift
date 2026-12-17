@@ -96,7 +96,7 @@ final class Store: ObservableObject {
         if undo { undoSnapshot = try? JSONEncoder().encode(cards) }
         toastTask?.cancel()
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { toast = text }
-        let duration: UInt64 = noteUndo != nil ? 9_000_000_000 : 3_200_000_000
+        let duration: UInt64 = noteUndo != nil ? 20_000_000_000 : 3_200_000_000
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }
@@ -173,7 +173,7 @@ final class Store: ObservableObject {
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = proposed }
         showToast(change.isDeletion ? "Nota borrada" : "Notas fusionadas")
         noteUndoExpiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(9))
+            try? await Task.sleep(for: .seconds(20))
             guard !Task.isCancelled else { return }
             self?.expireNoteUndo()
         }

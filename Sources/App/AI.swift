@@ -280,7 +280,7 @@ final class AIController: ObservableObject {
         busy = true
         pillText = "Pensando…"
         Task {
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: .seconds(6))
             defer { busy = false; pillText = "" }
             guard let first = store.cards.first, let last = store.cards.last else { return }
             let response: [String: Any] = ["actions": [

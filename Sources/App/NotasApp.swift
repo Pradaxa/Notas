@@ -67,7 +67,7 @@ struct NotasApp: App {
             .accessibilityIdentifier("uitest-web-activity")
         }
         if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_AI"] != nil,
-           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil {
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil, ai.shareRevision == 0 {
             Button("Simular texto compartido") {
                 guard let url = URL(string: "pradaxanotas://share?text=Borra%20Ideas") else { return }
                 ai.handleShareURL(url)

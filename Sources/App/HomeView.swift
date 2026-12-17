@@ -290,6 +290,7 @@ struct HomeView: View {
         .foregroundColor(editing ? .white : Color(uiColor: .label))
         .padding(.horizontal, 12)
         .frame(height: 54)
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture {} }
     }
 
     private var doneButton: some View {
@@ -566,6 +567,7 @@ struct StatusBanner: View {
         HStack(spacing: 10) {
             Image(systemName: "info.circle").accessibilityHidden(true)
             Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
+                .accessibilityIdentifier("status-banner")
             if let undo {
                 Button(action: undo) {
                     Label("Deshacer", systemImage: "arrow.uturn.backward")
@@ -584,7 +586,6 @@ struct StatusBanner: View {
         .foregroundStyle(.primary)
         .glassSurface(radius: 27, tint: scheme == .dark ? .black : .white, tintOpacity: 0.28)
         .padding(.horizontal, 12)
-        .accessibilityIdentifier("status-banner")
     }
 }
 
@@ -625,6 +626,7 @@ struct NotesDrawer: View {
     @State private var fingerY: CGFloat = 0
     @State private var gripOffset: CGFloat = 0
     @State private var rowBounds: [String: CGRect] = [:]
+    @State private var startingBounds: [String: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -656,14 +658,14 @@ struct NotesDrawer: View {
                                 DrawerHandlePress { state, y in
                                     switch state {
                                     case .began:
-                                        gripOffset = y - (rowBounds[card.id]?.midY ?? y)
+                                        startingBounds = rowBounds
+                                        gripOffset = y - (startingBounds[card.id]?.midY ?? y)
                                         fingerY = y - gripOffset
                                         dragId = card.id
                                         reordering = true
                                     case .changed:
                                         guard dragId == card.id else { return }
                                         fingerY = y - gripOffset
-                                        reorder(card.id, at: fingerY)
                                     case .ended:
                                         if dragId == card.id { reorder(card.id, at: y - gripOffset) }
                                         endReorder()
@@ -732,21 +734,16 @@ struct NotesDrawer: View {
     }
     private func endReorder() {
         dragId = nil
+        startingBounds = [:]
         reordering = false
     }
     private func reorder(_ dragged: String, at y: CGFloat) {
         guard let from = store.cards.firstIndex(where: { $0.id == dragged }),
-              let source = rowBounds[dragged] else { return }
-        let eligible = rowBounds.filter { id, box in
-            id != dragged && (y < source.midY ? box.midY < source.midY && y <= box.midY
-                                              : box.midY > source.midY && y >= box.midY)
-        }
-        guard let target = eligible.min(by: { abs(y - $0.value.midY) < abs(y - $1.value.midY) }),
+              let target = startingBounds.min(by: { abs(y - $0.value.midY) < abs(y - $1.value.midY) }),
               let to = store.cards.firstIndex(where: { $0.id == target.key }) else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-            store.moveCard(from: from, to: to, animate: false)
-        }
+        store.moveCard(from: from, to: to, animate: !reduceMotion)
     }
+
 }
 
 private struct ComposerFrame: PreferenceKey {
