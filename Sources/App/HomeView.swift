@@ -790,8 +790,7 @@ struct DockView: View {
                                 .padding(.top, 4)
                         }
                         TextField("", text: mode == 0
-                            ? Binding(get: { ai.draftText },
-                                      set: { ai.draftText = ListContinuation.applying(to: $0, previous: ai.draftText) })
+                            ? $ai.draftText
                             : $text,
                                   axis: .vertical)
                             .font(.system(size: 17))
@@ -870,6 +869,10 @@ struct DockView: View {
         .animation(.easeOut(duration: 0.2), value: recorder.recording)
         .onChange(of: focused) { keyboardOpen = $0 }
         .onChange(of: ai.shareRevision) { _ in mode = 0 }
+        .onChange(of: ai.draftText) { oldValue, newValue in
+            let continued = ListContinuation.applying(to: newValue, previous: oldValue)
+            if continued != newValue { ai.draftText = continued }
+        }
         .onAppear {
             recorder.onFinish = { b64 in
                 if let b64 { ai.submit(text: "", audio: ("audio/wav", b64)) }

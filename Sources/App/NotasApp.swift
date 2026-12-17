@@ -32,10 +32,25 @@ struct NotasApp: App {
                 .onAppear { ai.processSharedInbox() }
                 .onOpenURL { ai.handleShareURL($0) }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { ai.handleWebActivity($0) }
+                .overlay(alignment: .top) { simulatorShareControl }
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.didBecomeActiveNotification)) { _ in
                     ai.processSharedInbox()
                 }
         }
+    }
+
+    @ViewBuilder private var simulatorShareControl: some View {
+        #if targetEnvironment(simulator)
+        if let raw = ProcessInfo.processInfo.environment["NOTAS_UI_TEST_WEB_ACTIVITY"], let page = URL(string: raw) {
+            Button("Simular enlace entrante") {
+                let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+                activity.webpageURL = page
+                ai.handleWebActivity(activity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("uitest-web-activity")
+        }
+        #endif
     }
 }

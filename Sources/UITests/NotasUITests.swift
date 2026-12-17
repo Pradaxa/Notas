@@ -130,15 +130,23 @@ final class NotasUITests: XCTestCase {
         app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString
         app.terminate()
         let first = "https://example.com/primera?a=1&b=2#ancla"
-        let second = "https://example.net/segunda"
         app.open(webShareURL(first))
         let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
         assertComposer(first, composer: composer)
         shot(app, "10-enlace-inicio-frio")
-        app.open(webShareURL(second))
-        assertComposer(first + "\n" + second, composer: composer)
-        app.open(webShareURL(second))
-        assertComposer(first + "\n" + second, composer: composer)
+        // XCUIApplication.open relanza el proceso. Para probar la recepción en
+        // caliente, el simulador entrega el NSUserActivity sin reabrir la app.
+        let second = "https://example.net/segunda"
+        app.launchEnvironment["NOTAS_UI_TEST_WEB_ACTIVITY"] = second
+        app.launch()
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        composer.tap()
+        composer.typeText("Borrador")
+        let callback = app.buttons["uitest-web-activity"]
+        callback.tap()
+        assertComposer("Borrador\n" + second, composer: composer)
+        callback.tap()
+        assertComposer("Borrador\n" + second, composer: composer)
         shot(app, "11-enlace-notas-abierta")
     }
 
@@ -160,10 +168,14 @@ final class NotasUITests: XCTestCase {
         let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()
-        composer.typeText("Normal\nOtra línea\n- Pan\n")
-        assertComposer("Normal\nOtra línea\n- Pan\n- ", composer: composer)
-        composer.typeText("Leche\n\n")
-        assertComposer("Normal\nOtra línea\n- Pan\n- Leche\n", composer: composer)
+        composer.typeText("Normal\nOtra linea\n- Pan")
+        assertComposer("Normal\nOtra linea\n- Pan", composer: composer)
+        composer.typeText("\n")
+        assertComposer("Normal\nOtra linea\n- Pan\n- ", composer: composer)
+        composer.typeText("Leche\n")
+        assertComposer("Normal\nOtra linea\n- Pan\n- Leche\n- ", composer: composer)
+        composer.typeText("\n")
+        assertComposer("Normal\nOtra linea\n- Pan\n- Leche\n", composer: composer)
     }
 
     private func launchFreshApp() -> XCUIApplication {

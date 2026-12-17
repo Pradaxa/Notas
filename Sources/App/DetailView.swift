@@ -417,9 +417,7 @@ struct BlockView: View {
                 deleteButtonPlain
             }
         default:
-            TextEditor(text: Binding(get: { text }, set: {
-                text = ListContinuation.applying(to: $0, previous: text)
-            }))
+            TextEditor(text: $text)
                 .accessibilityIdentifier("note-block-editor")
                 .font(.system(size: 17))
                 .scrollContentBackground(.hidden)
@@ -427,7 +425,11 @@ struct BlockView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minHeight: 44)
                 .onAppear { text = block.text ?? "" }
-                .onChange(of: text) { t in store.updateTextBlock(cardId: cardId, blockId: block.id, text: t) }
+                .onChange(of: text) { oldValue, newValue in
+                    let continued = ListContinuation.applying(to: newValue, previous: oldValue)
+                    if continued != newValue { text = continued }
+                    store.updateTextBlock(cardId: cardId, blockId: block.id, text: continued)
+                }
                 .onChange(of: block.text) { t in if (t ?? "") != text { text = t ?? "" } }
         }
     }
