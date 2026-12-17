@@ -4,8 +4,7 @@ final class NotasUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     func testCajonPorBotonYSeleccion() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchFreshApp()
         let menu = app.buttons["menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         let origin = menu.frame.minX
@@ -16,7 +15,7 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(compra.isHittable)
         let close = app.buttons["close-drawer"]
         XCTAssertTrue(close.isHittable)
-        XCTAssertGreaterThan(close.frame.minX, origin + app.frame.width * 0.6)
+        XCTAssertGreaterThan(close.frame.minX, origin + app.windows.firstMatch.frame.width * 0.6)
         XCTAssertLessThan(compra.frame.midX, close.frame.minX)
         shot(app, "02-cajon-bajo-inicio")
         compra.tap()
@@ -27,8 +26,7 @@ final class NotasUITests: XCTestCase {
     }
 
     func testGestoDeBordeYToqueParaCerrar() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchFreshApp()
         let menu = app.buttons["menu"]
         XCTAssertTrue(menu.waitForExistence(timeout: 10))
         let center = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.46))
@@ -48,8 +46,7 @@ final class NotasUITests: XCTestCase {
     }
 
     func testAjustesYDatos() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchFreshApp()
         let settings = app.buttons["settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10))
         settings.tap()
@@ -62,8 +59,7 @@ final class NotasUITests: XCTestCase {
     }
 
     func testTiradorInferiorDerechoEncajaYPersiste() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchFreshApp()
         let card = app.descendants(matching: .any)["home-card-Compra"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         let initial = card.frame
@@ -95,6 +91,45 @@ final class NotasUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         XCTAssertGreaterThan(card.frame.height, initial.height * 1.7)
+    }
+
+    func testReordenarCajonCambiaInicioYDeslizarRevelaPapelera() {
+        let app = launchFreshApp()
+        let menu = app.buttons["menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        let ideasHome = app.descendants(matching: .any)["home-card-Ideas"].firstMatch
+        let hoyHome = app.descendants(matching: .any)["home-card-Hoy"].firstMatch
+        XCTAssertGreaterThan(ideasHome.frame.minY, hoyHome.frame.minY)
+        menu.tap()
+        let ideas = app.buttons["drawer-card-Ideas"]
+        let hoy = app.buttons["drawer-card-Hoy"]
+        XCTAssertTrue(ideas.waitForExistence(timeout: 5))
+        XCTAssertTrue(hoy.isHittable)
+        ideas.swipeLeft()
+        XCTAssertTrue(app.buttons["Eliminar"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["close-drawer"].exists)
+        shot(app, "08-cajon-papelera")
+        // Cancelar la acción sin borrar la nota.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let handle = app.descendants(matching: .any)["drawer-reorder-Ideas"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let destination = hoy.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.35))
+        grip.press(forDuration: 0.7, thenDragTo: destination)
+        XCTAssertLessThan(ideas.frame.minY, hoy.frame.minY)
+        shot(app, "09-cajon-reordenado")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertLessThan(ideasHome.frame.minY, hoyHome.frame.minY)
+    }
+
+    private func launchFreshApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString
+        app.launch()
+        return app
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {

@@ -36,8 +36,14 @@ final class Store: ObservableObject {
     private var toastTask: Task<Void, Never>? = nil
 
     private var baseDir: URL {
-        let b = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Notas", isDirectory: true)
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        var folder = "Notas"
+        #if targetEnvironment(simulator)
+        if let id = ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"], let uuid = UUID(uuidString: id) {
+            folder = "NotasUITest-" + uuid.uuidString
+        }
+        #endif
+        let b = support.appendingPathComponent(folder, isDirectory: true)
         try? FileManager.default.createDirectory(at: b, withIntermediateDirectories: true)
         return b
     }
@@ -114,13 +120,17 @@ final class Store: ObservableObject {
         save()
         return c
     }
-    func updateCard(id: String, title: String? = nil, icon: String? = nil, color: String? = nil, size: String? = nil) {
+    func updateCard(id: String, title: String? = nil, icon: String? = nil, color: String? = nil, size: String? = nil, animateSize: Bool = true) {
         guard let i = idx(id) else { return }
         if let t = title { cards[i].title = t.isEmpty ? "Sin título" : t }
         if let ic = icon, Palette.icons.contains(ic) { cards[i].icon = ic }
         if let c = color, Palette.colors[c] != nil { cards[i].color = c }
         if let s = size, ["sq", "wide", "tall"].contains(s) {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards[i].size = s }
+            if animateSize {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards[i].size = s }
+            } else {
+                cards[i].size = s
+            }
         }
         save()
     }

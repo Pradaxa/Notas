@@ -101,12 +101,18 @@ struct HomeView: View {
     @State private var keyboardOpen = false
     @State private var resizingId: String? = nil
     @State private var resizeDelta: CGSize = .zero
+    @State private var resizeShape: String?
 
     var body: some View {
         GeometryReader { geo in
             let maxW = min(geo.size.width, 560)
             let m = GridMetrics(maxW: maxW)
-            let placed = m.place(store.cards)
+            let baseline = m.place(store.cards)
+            let placed = m.place(store.cards.map { original in
+                var projected = original
+                if projected.id == resizingId, let resizeShape { projected.size = resizeShape }
+                return projected
+            })
             let drawerWidth = min(300, geo.size.width * 0.78)
             let reveal = min(drawerWidth, max(0, (menuOpen ? drawerWidth : 0) + drawerDrag))
             ZStack(alignment: .topLeading) {
@@ -131,7 +137,7 @@ struct HomeView: View {
                                     .contentShape(Rectangle())
                                     .onTapGesture { if editing { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } } }
                                 ForEach(store.cards) { card in
-                                    cell(card, m: m, origins: placed.origins)
+                                    cell(card, m: m, origins: resizingId == card.id ? baseline.origins : placed.origins)
                                 }
                             }
                             .coordinateSpace(name: "grid")
@@ -344,7 +350,11 @@ struct HomeView: View {
                 let next = direction == .increment ? current + 1 : current - 1
                 if choices.indices.contains(next) { store.updateCard(id: card.id, size: choices[next]) }
             }
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("grid"))
+            .onTapGesture {
+                let sizes = ["sq", "wide", "tall"]
+                if let i = sizes.firstIndex(of: card.size) { store.updateCard(id: card.id, size: sizes[(i + 1) % sizes.count]) }
+            }
+            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("grid"))
                 .onChanged { value in
                     if resizingId == nil {
                         resizingId = card.id
@@ -352,25 +362,32 @@ struct HomeView: View {
                     }
                     guard resizingId == card.id else { return }
                     resizeDelta = value.translation
+                    let preview = resizeSize(base: base, delta: value.translation, m: m, rightColumn: rightColumn)
+                    let shape = snapShape(preview, m: m)
+                    if shape != (resizeShape ?? card.size) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) { resizeShape = shape }
+                    }
                 }
                 .onEnded { value in
                     guard resizingId == card.id else { return }
                     let size = resizeSize(base: base, delta: value.translation, m: m, rightColumn: rightColumn)
-                    let target = ["sq", "wide", "tall"].min {
-                        distance(m.size(for: $0), size) < distance(m.size(for: $1), size)
-                    } ?? card.size
-                    if target != card.size { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.85)) {
+                    let target = snapShape(size, m: m)
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.30)) {
                         resizingId = nil
+                        resizeShape = nil
                         resizeDelta = .zero
-                        if target != card.size { store.updateCard(id: card.id, size: target) }
+                        if target != card.size { store.updateCard(id: card.id, size: target, animateSize: false) }
                     }
                 })
     }
 
-    private func distance(_ a: CGSize, _ b: CGSize) -> CGFloat {
-        let dx = a.width - b.width, dy = a.height - b.height
-        return dx * dx + dy * dy
+    private func snapShape(_ size: CGSize, m: GridMetrics) -> String {
+        let span = m.cw + m.gap
+        let widthFraction = (size.width - m.cw) / span
+        let heightFraction = (size.height - m.cw) / span
+        if widthFraction <= 0.5 && heightFraction <= 0.5 { return "sq" }
+        return widthFraction >= heightFraction ? "wide" : "tall"
     }
 
     func reorderDrag(_ card: Card) -> some Gesture {
@@ -557,63 +574,67 @@ struct SiriThinking: View {
     }
 }
 
-// MARK: - Cajón hamburguesa nativo: List de SwiftUI, swipeActions y reordenar
+// MARK: - Pantalla lateral de notas
 struct NotesDrawer: View {
     var openCard: (String) -> Void
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) var scheme
-    @State private var dragId: String? = nil
+    @State private var dragId: String?
+    @State private var lastDropTarget: String?
+
     var body: some View {
-        NavigationStack {
-            List {
-                ForEach(store.cards) { card in
+        List {
+            ForEach(store.cards) { card in
+                HStack(spacing: 6) {
                     Button { openCard(card.id) } label: {
                         HStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            Capsule()
                                 .fill(Palette.accent(card.color))
-                                .frame(width: 4, height: 34)
-                            CardIcon(card: card, size: 20)
+                                .frame(width: 4, height: 26)
+                                .accessibilityHidden(true)
                             Text(card.title)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(Color(uiColor: .label))
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
-                            Spacer()
-                            Image(systemName: "line.3.horizontal")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(Color(uiColor: .tertiaryLabel))
+                            Spacer(minLength: 0)
                         }
+                        .frame(minHeight: 49)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("drawer-card-\(card.title)")
-                    .listRowBackground(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
-                            Label("Eliminar", systemImage: "trash")
+                    Image(systemName: "ellipsis")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 44, height: 49)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Reordenar \(card.title)")
+                        .accessibilityIdentifier("drawer-reorder-\(card.title)")
+                        .accessibilityAdjustableAction { direction in
+                            guard let from = store.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                            store.moveCard(from: from, to: from + (direction == .increment ? -1 : 1))
                         }
+                        .onDrag {
+                            dragId = card.id
+                            lastDropTarget = nil
+                            return NSItemProvider(object: card.id as NSString)
+                        }
+                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 7))
+                .listRowBackground(Color.clear)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
+                        Image(systemName: "trash")
+                            .accessibilityLabel("Eliminar")
                     }
-                    .onDrag {
-                        dragId = card.id
-                        return NSItemProvider(object: card.id as NSString)
-                    }
-                    .onDrop(of: [.text], delegate: DrawerDropDelegate(
-                        target: card, dragId: $dragId, store: store))
+                    .accessibilityLabel("Eliminar")
                 }
-                .onMove { from, to in
-                    guard let f = from.first else { return }
-                    store.moveCard(from: f, to: to > f ? to - 1 : to)
-                }
-                .onDelete { idx in
-                    for i in idx { store.deleteCard(id: store.cards[i].id) }
-                }
+                .onDrop(of: [.text], delegate: DrawerDropDelegate(
+                    target: card, dragId: $dragId, lastDropTarget: $lastDropTarget, store: store))
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .navigationTitle("Notas")
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar { EditButton() }
         }
-        .frame(maxHeight: .infinity)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef")).ignoresSafeArea())
     }
 }
@@ -621,16 +642,25 @@ struct NotesDrawer: View {
 struct DrawerDropDelegate: DropDelegate {
     let target: Card
     @Binding var dragId: String?
+    @Binding var lastDropTarget: String?
     let store: Store
+
+    func validateDrop(info: DropInfo) -> Bool { dragId != nil }
+
     func dropEntered(info: DropInfo) {
-        guard let dragId, dragId != target.id,
+        guard let dragId, dragId != target.id, lastDropTarget != target.id,
               let from = store.cards.firstIndex(where: { $0.id == dragId }),
               let to = store.cards.firstIndex(where: { $0.id == target.id }) else { return }
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-            store.moveCard(from: from, to: to)
-        }
+        lastDropTarget = target.id
+        store.moveCard(from: from, to: to)
     }
-    func performDrop(info: DropInfo) -> Bool { dragId = nil; return true }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragId = nil
+        lastDropTarget = nil
+        return true
+    }
+
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 }
 
