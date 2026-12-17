@@ -24,6 +24,8 @@ targets:
       - path: Sources/App/Info.plist
       - path: Sources/Shared/SharedInbox.swift
       - path: Resources/Assets.xcassets
+      - path: Resources/Fonts/Lora-Regular.ttf
+      - path: Resources/Fonts/Lora-OFL.txt
     settings:
       base:
         INFOPLIST_FILE: Sources/App/Info.plist

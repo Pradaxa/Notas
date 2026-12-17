@@ -4,6 +4,7 @@ import AVKit
 
 struct DetailView: View {
     let cardId: String
+    var isNewDraft = false
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
     @Environment(\.colorScheme) var scheme
@@ -22,17 +23,15 @@ struct DetailView: View {
                             TextField("Título", text: $titleText)
                                 .font(.system(size: 28, weight: .bold))
                                 .submitLabel(.done)
-                                .onSubmit {
-                                    store.updateCard(id: card.id,
-                                                     title: titleText.trimmingCharacters(in: .whitespacesAndNewlines))
+                                .accessibilityIdentifier("note-title")
+                                .onSubmit { commitTitle() }
+                                .onChange(of: titleText) { _, _ in
+                                    if isNewDraft { commitTitle() }
                                 }
                         }
                         .padding(.bottom, 6)
-                        if card.isNote {
-                            NoteContent(card: card)
-                        } else {
-                            ListContent(card: card)
-                        }
+                        if !card.isNote || !card.items.isEmpty { ListContent(card: card) }
+                        if card.isNote || !card.blocks.isEmpty { NoteContent(card: card) }
                         Spacer(minLength: 60)
                     }
                     .padding(18)
@@ -47,14 +46,24 @@ struct DetailView: View {
                         Button(action: { editOpen = true }) {
                             Image(systemName: "ellipsis.circle")
                         }
+                        .accessibilityLabel("Editar nota")
+                        .accessibilityIdentifier("edit-note")
                     }
                 }
                 .sheet(isPresented: $editOpen) { EditSheet(cardId: card.id) }
-                .onAppear { titleText = card.title }
-                .onChange(of: card.title) { t in if titleText != t { titleText = t } }
+                .onAppear { titleText = isNewDraft && card.title == "Nueva" ? "" : card.title }
+                .onChange(of: card.title) { t in
+                    if !isNewDraft && titleText != t { titleText = t }
+                }
             }
         }
     }
+    private func commitTitle() {
+        let title = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let final = isNewDraft && title.isEmpty ? "Nueva" : title
+        if final != card?.title { store.updateCard(id: cardId, title: final) }
+    }
+
 }
 
 // MARK: - Lista
@@ -79,6 +88,8 @@ struct ListContent: View {
                 TextField("Añadir elemento", text: $newItem)
                     .font(.system(size: 16))
                     .focused($addFocused)
+                    .accessibilityIdentifier("list-new-item")
+                    .onChange(of: newItem) { _, text in store.stageDraftItem(cardId: card.id, text: text) }
                     .submitLabel(.done)
                     .onSubmit(add)
                 if !newItem.isEmpty {
@@ -112,6 +123,7 @@ struct ListContent: View {
         guard !v.isEmpty else { return }
         _ = store.addItem(cardId: card.id, text: v)
         newItem = ""
+        store.stageDraftItem(cardId: card.id, text: "")
         addFocused = true
     }
 }
@@ -250,10 +262,14 @@ struct NoteContent: View {
     @State private var videoItem: PhotosPickerItem? = nil
     @State private var linkMode = false
     @State private var linkText = ""
-
+    @State private var starter = Block(type: "text", text: "")
+    private var editableBlocks: [Block] {
+        if card.isNote && !card.blocks.contains(where: { $0.type == "text" }) { return card.blocks + [starter] }
+        return card.blocks
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(card.blocks) { block in
+            ForEach(editableBlocks) { block in
                 BlockView(cardId: card.id, block: block, accent: Palette.accent(card.color))
             }
             if linkMode {
@@ -273,9 +289,6 @@ struct NoteContent: View {
                 .cornerRadius(16)
             }
             HStack(spacing: 8) {
-                tool("Texto", icon: "text.alignleft") {
-                    store.addBlock(cardId: card.id, block: Block(type: "text", text: ""))
-                }
                 PhotosPicker(selection: $photoItem, matching: .images) {
                     toolLabel("Foto", icon: "photo")
                 }
@@ -428,7 +441,7 @@ struct BlockView: View {
                 .onChange(of: text) { oldValue, newValue in
                     let continued = ListContinuation.applying(to: newValue, previous: oldValue)
                     if continued != newValue { text = continued }
-                    store.updateTextBlock(cardId: cardId, blockId: block.id, text: continued)
+                    store.updateOrStartTextBlock(cardId: cardId, block: block, text: continued)
                 }
                 .onChange(of: block.text) { t in if (t ?? "") != text { text = t ?? "" } }
         }

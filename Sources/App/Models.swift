@@ -31,6 +31,14 @@ struct Card: Codable, Identifiable, Equatable {
     var kind: String = "list"        // list | note
     var items: [Item] = []
     var blocks: [Block] = []
+    var isDraft: Bool? = nil       // solo mientras se crea desde +
+    var hasDraftContent: Bool {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (!title.isEmpty && title != "Nueva" && title != "Sin título") || !items.isEmpty || blocks.contains {
+            if $0.type == "text" { return !($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            return $0.file != nil || $0.url != nil
+        }
+    }
     var isNote: Bool { kind == "note" }
     var openCount: Int { items.filter { !$0.done }.count }
 }

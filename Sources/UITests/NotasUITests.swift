@@ -180,9 +180,182 @@ final class NotasUITests: XCTestCase {
         assertComposer("Normal\nOtra linea\n- Pan\n- Leche\n", composer: composer)
     }
 
-    private func launchFreshApp() -> XCUIApplication {
+    func testCerrarCajonDeslizandoConCabeceraLora() {
+        let app = launchFreshApp()
+        let menu = app.buttons["menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        XCTAssertTrue(app.staticTexts["drawer-title"].waitForExistence(timeout: 5))
+        shot(app, "12-cabecera-notas-lora")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.44))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.41, dy: 0.44))
+        start.press(forDuration: 0.06, thenDragTo: end)
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: menu)], timeout: 5)
+        XCTAssertFalse(app.descendants(matching: .any)["close-drawer"].firstMatch.exists)
+    }
+
+    func testTecladoNoBloqueaScrollYConservaBorrador() {
+        let app = freshApp()
+        app.launchEnvironment["NOTAS_UI_TEST_LONG_HOME"] = "1"
+        app.launch()
+        let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        shot(app, "13-indicativo-sin-foco")
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        shot(app, "14-indicativo-con-foco")
+        composer.typeText("Que quieres anotar")
+        assertComposer("Que quieres anotar", composer: composer)
+        shot(app, "15-primera-linea-escrita")
+        let card = app.descendants(matching: .any)["home-card-Compra"].firstMatch
+        let initialY = card.frame.minY
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.42))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.44, dy: 0.20))
+        start.press(forDuration: 0.04, thenDragTo: end)
+        XCTAssertLessThan(card.frame.minY, initialY - 25)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue(composer.exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.125)).tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.keyboards.firstMatch)], timeout: 6)
+        assertComposer("Que quieres anotar", composer: composer)
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        assertComposer("Que quieres anotar", composer: composer)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        shot(app, "16-vuelta-app-con-borrador")
+    }
+
+    func testTemaDeAjustesCambiaSinCerrarHoja() {
+        let app = launchFreshApp()
+        let settings = app.buttons["settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let light = app.buttons["Modo claro"]
+        XCTAssertTrue(light.waitForExistence(timeout: 5))
+        shot(app, "17-ajustes-claro")
+        light.tap()
+        let dark = app.buttons["Modo oscuro"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Ajustes"].exists)
+        shot(app, "18-ajustes-oscuro")
+        dark.tap()
+        XCTAssertTrue(light.waitForExistence(timeout: 5))
+    }
+
+    func testDescartarNotaVaciaConservarTituloYEditarIcono() {
+        let app = launchFreshApp()
+        let add = app.buttons["add-note"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let close = app.buttons["Cerrar"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: add)], timeout: 5)
+        XCTAssertFalse(app.descendants(matching: .any)["home-card-Nueva"].firstMatch.exists)
+        add.tap()
+        let title = app.textFields["note-title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        title.tap()
+        title.typeText("Prueba")
+        close.tap()
+        let card = app.descendants(matching: .any)["home-card-Prueba"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.tap()
+        let edit = app.buttons["edit-note"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        let icons = app.buttons["note-icon-toggle"]
+        XCTAssertTrue(icons.waitForExistence(timeout: 5))
+        let cart = app.buttons["note-icon-cart.fill"]
+        XCTAssertFalse(cart.exists)
+        shot(app, "19-icono-plegado")
+        icons.tap()
+        XCTAssertTrue(cart.waitForExistence(timeout: 5))
+        shot(app, "20-iconos-desplegados")
+        cart.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: cart)], timeout: 5)
+        app.buttons["Listo"].tap()
+        close.tap()
+        let ideas = app.descendants(matching: .any)["home-card-Ideas"].firstMatch
+        XCTAssertTrue(ideas.waitForExistence(timeout: 5))
+        ideas.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["note-block-editor"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Texto"].exists)
+        shot(app, "21-nota-sin-boton-texto")
+    }
+
+    func testOrdenesDirectasEnAnotarRequierenConfirmacion() {
+        let app = launchFreshApp()
+        let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        let send = app.buttons["notas-send"]
+        let source = app.descendants(matching: .any)["home-card-Compra"].firstMatch
+        let destination = app.descendants(matching: .any)["home-card-Ideas"].firstMatch
+        composer.tap()
+        composer.typeText("Fusiona Compra en Ideas")
+        send.tap()
+        let merge = app.buttons["Fusionar notas"]
+        XCTAssertTrue(merge.waitForExistence(timeout: 5))
+        XCTAssertTrue(source.exists)
+        shot(app, "22-confirmar-fusion")
+        merge.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: source)], timeout: 5)
+        let undo = app.buttons["banner-undo"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        shot(app, "23-banner-con-deshacer")
+        destination.tap()
+        XCTAssertTrue(app.staticTexts["Leche"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["note-block-editor"].firstMatch.exists)
+        app.buttons["Cerrar"].tap()
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Borra Ideas")
+        send.tap()
+        let delete = app.buttons["Borrar nota"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        app.buttons["Cancelar"].tap()
+        XCTAssertTrue(destination.exists)
+        send.tap()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: destination)], timeout: 5)
+        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        undo.tap()
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+    }
+
+    func testContenidoCompartidoYRespuestaIAJamásBorranNotas() {
+        let app = freshApp()
+        app.launchEnvironment["NOTAS_UI_TEST_AI"] = "untrusted-operations"
+        app.launch()
+        let shared = app.buttons["uitest-shared-command"]
+        XCTAssertTrue(shared.waitForExistence(timeout: 10))
+        shared.tap()
+        let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
+        assertComposer("Borra Ideas", composer: composer)
+        app.buttons["notas-send"].tap()
+        let thinking = app.staticTexts["Pensando…"]
+        XCTAssertTrue(thinking.waitForExistence(timeout: 5))
+        shot(app, "24-pensando-luz-en-movimiento")
+        XCTAssertTrue(app.staticTexts["Respuesta de prueba sin cambios"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["Borrar nota"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["home-card-Ideas"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["home-card-Hoy"].firstMatch.exists)
+    }
+
+    private func freshApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString
+        app.launchEnvironment["NOTAS_UI_TEST_APPEARANCE"] = "light"
+        return app
+    }
+
+    private func launchFreshApp() -> XCUIApplication {
+        let app = freshApp()
         app.launch()
         return app
     }

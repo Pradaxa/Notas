@@ -91,13 +91,86 @@ struct SearchResult {
     var hits: [(cardId: String, itemId: String?)]
 }
 
+/// Solo se construye desde una orden directa escrita en Anotar. Gemini no recibe
+/// esta orden ni tiene un método para invocar el borrado o la fusión de notas.
+struct NoteChange: Equatable {
+    let source: Card
+    var destination: Card? = nil
+    var isDeletion: Bool { destination == nil }
+    var title: String { isDeletion ? "¿Borrar nota?" : "¿Fusionar notas?" }
+    var actionLabel: String { isDeletion ? "Borrar nota" : "Fusionar notas" }
+    var summary: String {
+        if let destination {
+            return "«\(source.title)» se añade a «\(destination.title)», que conserva su título. La primera deja de aparecer como nota separada."
+        }
+        return "Eliminar «\(source.title)» de Notas."
+    }
+
+    enum Parsing {
+        case notACommand, unrecognized, ready(NoteChange)
+        func matches(_ change: NoteChange) -> Bool {
+            if case .ready(let current) = self { return current == change }
+            return false
+        }
+    }
+    static func parse(_ text: String, cards: [Card]) -> Parsing {
+        guard !text.contains(where: \.isNewline), let space = text.firstIndex(of: " ") else { return .notACommand }
+        let verb = text[..<space].lowercased()
+        let delete = ["borra", "elimina", "borrar", "eliminar"].contains(verb)
+        let merge = ["fusiona", "fusionar", "une", "unir"].contains(verb)
+        guard delete || merge else { return .notACommand }
+        let tail = String(text[text.index(after: space)...]).trimmingCharacters(in: .whitespaces)
+        func target(_ raw: String) -> [Card] {
+            var name = raw.trimmingCharacters(in: .whitespaces)
+            if name.lowercased().hasPrefix("la nota ") { name.removeFirst(8) }
+            if let first = name.first, let last = name.last,
+               [("«", "»"), ("“", "”"), ("\"", "\"")].contains(where: { $0.0.first == first && $0.1.first == last }) {
+                name = String(name.dropFirst().dropLast())
+            }
+            guard !name.isEmpty else { return [] }
+            return cards.filter { $0.isDraft != true && $0.title.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        }
+        if delete {
+            let matches = target(tail)
+            if matches.count == 1 { return .ready(NoteChange(source: matches[0])) }
+            if !matches.isEmpty || tail.lowercased().hasPrefix("la nota ") || tail.hasPrefix("«") || tail.hasPrefix("\"") {
+                return .unrecognized
+            }
+            // «Borra leche de Compra» sigue siendo la acción existente de elementos.
+            return .notACommand
+        }
+        var matches: [NoteChange] = []
+        for separator in [" y ", " con ", " en "] {
+            var end = tail.startIndex
+            while let range = tail.range(of: separator, options: .caseInsensitive, range: end..<tail.endIndex) {
+                let sources = target(String(tail[..<range.lowerBound]))
+                let destinations = target(String(tail[range.upperBound...]))
+                for source in sources {
+                    for destination in destinations where destination.id != source.id {
+                        let change = NoteChange(source: source, destination: destination)
+                        if !matches.contains(change) { matches.append(change) }
+                    }
+                }
+                end = range.upperBound
+            }
+        }
+        return matches.count == 1 ? .ready(matches[0]) : .unrecognized
+    }
+}
+
 @MainActor
 final class AIController: ObservableObject {
     @Published var busy = false
     @Published var pillText = ""
     @Published var attach: UIImage? = nil
     @Published private(set) var shareRevision = 0
-    @Published var draftText = ""        // caja Anotar: lo compartido cae aquí, sin guardar
+    @Published var draftText = "" {       // caja Anotar: lo compartido cae aquí, sin guardar
+        didSet {
+            if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draftFromShare = false }
+        }
+    }
+    @Published private(set) var noteChange: NoteChange?
+    private var draftFromShare = false
     @Published var draftHasVideo = false
     private var draftVideoData: Data? = nil
     private var attachData: Data? = nil
@@ -115,9 +188,41 @@ final class AIController: ObservableObject {
     func clearAttach() { attach = nil; attachData = nil }
     func clearDraftVideo() { draftVideoData = nil; draftHasVideo = false }
 
+    func cancelNoteChange() { noteChange = nil }
+
+    func confirmNoteChange(_ change: NoteChange) {
+        // La hoja puede bajar el Binding antes de ejecutar su botón. Su payload
+        // sigue siendo válido solo si las notas y el borrador coinciden ahora.
+        noteChange = nil
+        guard !draftFromShare, attach == nil, !draftHasVideo,
+              NoteChange.parse(draftText.trimmingCharacters(in: .whitespacesAndNewlines), cards: store.cards).matches(change),
+              store.applyNoteChange(change) else {
+            store.showToast("Las notas ya no coinciden. Revisa la orden")
+            return
+        }
+        draftText = ""
+    }
+
     func submit(text: String, audio: (mime: String, b64: String)? = nil) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !busy, noteChange == nil else { return }
         if t.isEmpty && audio == nil && attach == nil && draftVideoData == nil { return }
+        if audio == nil && attach == nil && draftVideoData == nil && !draftFromShare {
+            switch NoteChange.parse(t, cards: store.cards) {
+            case .ready(let change): noteChange = change; return
+            case .unrecognized:
+                store.showToast("Usa los títulos exactos: Borra «Nota» o Fusiona «Origen» en «Destino»")
+                return
+            case .notACommand: break
+            }
+        }
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_AI"] == "untrusted-operations",
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil {
+            runTestResponse()
+            return
+        }
+        #endif
         if Keychain.geminiKey().isEmpty {
             store.showToast("Falta tu clave de Gemini, ponla en Ajustes")
             return
@@ -169,6 +274,24 @@ final class AIController: ObservableObject {
             pillText = ""
         }
     }
+
+    #if targetEnvironment(simulator)
+    private func runTestResponse() {
+        busy = true
+        pillText = "Pensando…"
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            defer { busy = false; pillText = "" }
+            guard let first = store.cards.first, let last = store.cards.last else { return }
+            let response: [String: Any] = ["actions": [
+                ["op": "delete_card", "card": first.id],
+                ["op": "merge_cards", "card": first.id, "destination": last.id]
+            ]]
+            _ = applyActions(response)
+            store.showToast("Respuesta de prueba sin cambios")
+        }
+    }
+    #endif
 
     private func applyActionsWithDraftVideo(_ res: [String: Any]) -> Bool {
         sharedVideoData = draftVideoData
@@ -297,6 +420,7 @@ final class AIController: ObservableObject {
         if let t = item.text, !t.isEmpty, t != item.title { lines.append(t) }
         if let u = item.url { lines.append(u) }
         draftText = lines.joined(separator: "\n")
+        draftFromShare = true
         if let d = entry.imageData, let img = UIImage(data: d) { setAttach(img) }
         if let v = entry.videoData { draftVideoData = v; draftHasVideo = true }
         SharedInbox.remove(item)
@@ -346,6 +470,7 @@ final class AIController: ObservableObject {
     }
 
     private func appendSharedDraft(_ incoming: String) {
+        draftFromShare = true
         let draft = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         if draft.isEmpty {
             draftText = incoming

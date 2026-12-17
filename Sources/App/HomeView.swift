@@ -100,6 +100,9 @@ struct HomeView: View {
     @State private var drawerSession = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardOpen = false
+    @State private var composerFrame: CGRect = .null
+    @State private var pendingDraftId: String?
+    @State private var drawerReordering = false
     @State private var resizingId: String? = nil
     @State private var resizeDelta: CGSize = .zero
     @State private var resizeShape: String?
@@ -117,11 +120,11 @@ struct HomeView: View {
             let drawerWidth = min(300, geo.size.width * 0.78)
             let reveal = min(drawerWidth, max(0, (menuOpen ? drawerWidth : 0) + drawerDrag))
             ZStack(alignment: .topLeading) {
-                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                homeBackground.ignoresSafeArea()
                 NotesDrawer(openCard: { id in
                     setMenu(false)
                     openId = id
-                })
+                }, reordering: $drawerReordering)
                 .id(drawerSession)
                 .frame(width: drawerWidth)
                 .accessibilityAction(.escape) { setMenu(false) }
@@ -129,7 +132,7 @@ struct HomeView: View {
                 .accessibilityHidden(!menuOpen)
 
                 ZStack(alignment: .top) {
-                    (editing ? Color(hex: "241a12") : dark ? Color(hex: "1c1410") : Color(uiColor: .systemGroupedBackground))
+                    (editing ? Color(hex: "241a12") : homeBackground)
                         .ignoresSafeArea()
                         .animation(.easeOut(duration: 0.3), value: editing)
                     VStack(spacing: 0) {
@@ -146,15 +149,11 @@ struct HomeView: View {
                             .frame(width: maxW, height: placed.height)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 57)
+                            .padding(.bottom, 160)
                         }
+                        .scrollDismissesKeyboard(.never)
                         .scrollDisabled(editing)
-                    }
-                    if keyboardOpen {
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture {
-                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                            }
-                            .padding(.bottom, 190)
+                        .accessibilityIdentifier("home-scroll")
                     }
                     VStack(spacing: 2) {
                         Spacer()
@@ -162,21 +161,15 @@ struct HomeView: View {
                             SiriThinking(text: ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         } else if let toast = store.toast {
-                            HStack(spacing: 14) {
-                                Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                                if store.canUndo {
-                                    Button("Deshacer") { store.runUndo() }
-                                        .font(.system(size: 14, weight: .bold))
-                                }
-                            }
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 18).padding(.vertical, 11)
-                            .background(Color(hex: "f7f5ef"))
-                            .cornerRadius(99)
-                            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                            StatusBanner(text: toast, undo: store.canUndo ? { store.runUndo() } : nil)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: ComposerFrame.self, value: proxy.frame(in: .global))
+                                }
+                            }
                     }
                     topBar
                 }
@@ -184,7 +177,7 @@ struct HomeView: View {
                 .allowsHitTesting(!menuOpen)
                 .offset(x: reveal)
                 if menuOpen {
-                    Rectangle().fill(.black.opacity(0.23))
+                    Rectangle().fill(.black.opacity(0.23 * Double(reveal / max(1, drawerWidth))))
                         .contentShape(Rectangle())
                         .frame(width: max(0, geo.size.width - reveal))
                         .frame(maxHeight: .infinity)
@@ -199,18 +192,27 @@ struct HomeView: View {
             }
             .background(EdgePanView(
                 canOpen: !editing && !keyboardOpen && !menuOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen,
-                closeBoundary: menuOpen && openId == nil ? reveal : nil,
+                closeBoundary: menuOpen && openId == nil ? drawerWidth : nil,
+                canCloseByDrag: !drawerReordering,
+                headerBottom: geo.frame(in: .global).minY + 48,
+                dismissOutside: keyboardOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen
+                    && !composerFrame.isNull ? composerFrame : nil,
                 close: { setMenu(false) }
             ) { progress, finished in
                 if let completed = finished {
-                    setMenu(completed && progress > min(70, drawerWidth / 3))
+                    let threshold = min(70, drawerWidth / 3)
+                    setMenu(menuOpen ? !(completed && progress < -threshold) : completed && progress > threshold)
                 } else {
-                    drawerDrag = reduceMotion ? 0 : min(max(progress, 0), drawerWidth)
+                    drawerDrag = reduceMotion ? 0 : min(max(progress, menuOpen ? -drawerWidth : 0), menuOpen ? 0 : drawerWidth)
                 }
             })
         }
-        .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id })) { s in
-            DetailView(cardId: s.id)
+        .onPreferenceChange(ComposerFrame.self) { composerFrame = $0 }
+        .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id }), onDismiss: {
+            if let id = pendingDraftId { store.discardEmptyDraft(id: id) }
+            pendingDraftId = nil
+        }) { s in
+            DetailView(cardId: s.id, isNewDraft: pendingDraftId == s.id)
         }
         .sheet(item: Binding(get: { editId.map { SheetId(id: $0) } }, set: { editId = $0?.id })) { s in
             EditSheet(cardId: s.id)
@@ -222,11 +224,21 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $settingsOpen) { SettingsView() }
+        .confirmationDialog(ai.noteChange?.title ?? "Cambiar notas", isPresented: Binding(
+            get: { ai.noteChange != nil }, set: { if !$0 { ai.cancelNoteChange() } }
+        ), titleVisibility: .visible, presenting: ai.noteChange) { change in
+            Button(change.actionLabel, role: change.isDeletion ? .destructive : nil) { ai.confirmNoteChange(change) }
+            Button("Cancelar", role: .cancel) { ai.cancelNoteChange() }
+        } message: { change in
+            Text(change.summary)
+        }
         .onChange(of: ai.shareRevision) { _ in
             if menuOpen { setMenu(false) }
         }
 
     }
+
+    private var homeBackground: Color { Color(hex: dark ? "1c1410" : "ede0d1") }
 
     private func setMenu(_ open: Bool) {
         withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
@@ -256,7 +268,8 @@ struct HomeView: View {
                 .accessibilityIdentifier("menu")
                 Spacer()
                 Button(action: {
-                    let c = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list")
+                    let c = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list", isDraft: true)
+                    pendingDraftId = c.id
                     openId = c.id
                 }) {
                     Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
@@ -544,122 +557,183 @@ struct CardCell: View {
 }
 
 // MARK: - Pensando tipo Siri AI
-struct SiriThinking: View {
+struct StatusBanner: View {
     let text: String
-    @State private var spin = false
-    @State private var pulse = false
+    var undo: (() -> Void)?
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .fill(AngularGradient(colors: [.blue, .purple, .pink, .orange, .blue],
-                                          center: .center))
-                    .frame(width: 26, height: 26)
-                    .rotationEffect(.degrees(spin ? 360 : 0))
-                    .blur(radius: 2)
-                Circle().fill(Color.white.opacity(0.85))
-                    .frame(width: pulse ? 12 : 8, height: pulse ? 12 : 8)
+            Image(systemName: "info.circle").accessibilityHidden(true)
+            Text(text).font(.subheadline.weight(.semibold)).lineLimit(3)
+            if let undo {
+                Button(action: undo) {
+                    Label("Deshacer", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(scheme == .dark ? Color.black : Color.white)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 44)
+                        .background(scheme == .dark ? Color(hex: "e9d2b8") : Color(hex: "583923"), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("banner-undo")
             }
-            Text(text).font(.system(size: 14, weight: .semibold)).foregroundColor(.black)
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
-        .background(Color(hex: "f7f5ef"))
-        .cornerRadius(99)
-        .overlay(
-            RoundedRectangle(cornerRadius: 99)
-                .stroke(AngularGradient(colors: [.blue, .purple, .pink, .orange, .blue],
-                                        center: .center), lineWidth: 1.6)
-                .rotationEffect(.degrees(spin ? 360 : 0))
-                .opacity(0.7)
-        )
-        .shadow(color: .purple.opacity(0.25), radius: 12, y: 4)
+        .padding(.leading, 16).padding(.trailing, undo == nil ? 16 : 6)
+        .padding(.vertical, undo == nil ? 10 : 4)
+        .foregroundStyle(.primary)
+        .glassSurface(radius: 27, tint: scheme == .dark ? .black : .white, tintOpacity: 0.28)
+        .padding(.horizontal, 12)
+        .accessibilityIdentifier("status-banner")
+    }
+}
+
+struct SiriThinking: View {
+    let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
+    @State private var shifted = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles").foregroundStyle(.primary).accessibilityHidden(true)
+            Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 11)
+        .background {
+            Capsule().fill(LinearGradient(colors: [Color.blue.opacity(0.38), Color.purple.opacity(0.30),
+                                                   Color.pink.opacity(0.24), Color.blue.opacity(0.30)],
+                                          startPoint: shifted ? .topTrailing : .bottomLeading,
+                                          endPoint: shifted ? .bottomLeading : .topTrailing))
+        }
+        .glassSurface(radius: 99, tint: scheme == .dark ? .black : .white, tintOpacity: 0.26)
         .onAppear {
-            withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) { spin = true }
-            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.55).repeatForever(autoreverses: true)) { shifted = true }
         }
+        .accessibilityIdentifier("thinking-banner")
     }
 }
 
 // MARK: - Pantalla lateral de notas
 struct NotesDrawer: View {
     var openCard: (String) -> Void
+    @Binding var reordering: Bool
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) var scheme
     @State private var dragId: String?
+    @State private var fingerY: CGFloat = 0
+    @State private var gripOffset: CGFloat = 0
     @State private var rowBounds: [String: CGRect] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        List {
-            ForEach(store.cards) { card in
-                HStack(spacing: 6) {
-                    Button { openCard(card.id) } label: {
-                        HStack(spacing: 12) {
-                            Capsule()
-                                .fill(Palette.accent(card.color))
-                                .frame(width: 4, height: 26)
-                                .accessibilityHidden(true)
-                            Text(card.title)
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(minHeight: 49)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("drawer-card-\(card.title)")
-                    Image(systemName: "ellipsis")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 49)
-                        .contentShape(Rectangle())
-                        .accessibilityLabel("Reordenar \(card.title)")
-                        .accessibilityIdentifier("drawer-reorder-\(card.title)")
-                        .accessibilityAdjustableAction { direction in
-                            guard let from = store.cards.firstIndex(where: { $0.id == card.id }) else { return }
-                            store.moveCard(from: from, to: from + (direction == .increment ? -1 : 1))
-                        }
-                        .overlay {
-                            DrawerHandlePress { state, y in
-                                switch state {
-                                case .began: dragId = card.id
-                                case .changed:
-                                    guard dragId == card.id else { return }
-                                    reorder(card.id, at: y)
-                                case .ended:
-                                    if dragId == card.id { reorder(card.id, at: y) }
-                                    dragId = nil
-                                default: dragId = nil
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Notas")
+                .font(.custom("Lora-Regular", size: 27, relativeTo: .title))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("drawer-title")
+                .padding(.horizontal, 18)
+                .frame(minHeight: 48)
+            List {
+                ForEach(store.cards) { card in
+                    HStack(spacing: 6) {
+                        Button { openCard(card.id) } label: { rowTitle(card) }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("drawer-card-\(card.title)")
+                        grip
+                            .accessibilityLabel("Reordenar \(card.title)")
+                            .accessibilityIdentifier("drawer-reorder-\(card.title)")
+                            .accessibilityAdjustableAction { direction in
+                                guard let from = store.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                                switch direction {
+                                case .increment: store.moveCard(from: from, to: from - 1)
+                                case .decrement: store.moveCard(from: from, to: from + 1)
+                                @unknown default: break
                                 }
                             }
-                            .accessibilityHidden(true)
-                        }
-                }
-                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 7))
-                .listRowBackground(Color.clear)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
-                        Image(systemName: "trash")
-                            .accessibilityLabel("Eliminar")
+                            .overlay {
+                                DrawerHandlePress { state, y in
+                                    switch state {
+                                    case .began:
+                                        gripOffset = y - (rowBounds[card.id]?.midY ?? y)
+                                        fingerY = y - gripOffset
+                                        dragId = card.id
+                                        reordering = true
+                                    case .changed:
+                                        guard dragId == card.id else { return }
+                                        fingerY = y - gripOffset
+                                        reorder(card.id, at: fingerY)
+                                    case .ended:
+                                        if dragId == card.id { reorder(card.id, at: y - gripOffset) }
+                                        endReorder()
+                                    default: endReorder()
+                                    }
+                                }
+                                .accessibilityHidden(true)
+                            }
                     }
-                    .accessibilityLabel("Eliminar")
-                }
-                .background {
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: DrawerRowBounds.self,
-                                               value: [card.id: proxy.frame(in: .global)])
+                    .opacity(dragId == card.id ? 0.07 : 1)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 7))
+                    .listRowBackground(Color.clear)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
+                            Image(systemName: "trash").accessibilityLabel("Eliminar")
+                        }
+                        .accessibilityLabel("Eliminar")
+                    }
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: DrawerRowBounds.self,
+                                                   value: [card.id: proxy.frame(in: .global)])
+                        }
                     }
                 }
             }
+            .listStyle(.plain)
+            .onPreferenceChange(DrawerRowBounds.self) { rowBounds = $0 }
+            .scrollContentBackground(.hidden)
         }
-        .listStyle(.plain)
-        .onPreferenceChange(DrawerRowBounds.self) { rowBounds = $0 }
-        .scrollContentBackground(.hidden)
-        .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef")).ignoresSafeArea())
+        .overlay {
+            GeometryReader { proxy in
+                if let dragId, let card = store.card(dragId) {
+                    HStack(spacing: 6) { rowTitle(card); grip }
+                        .padding(.leading, 13).padding(.trailing, 4)
+                        .background(scheme == .dark ? Color(hex: "3d2d23") : Color(hex: "fff5eb"),
+                                    in: RoundedRectangle(cornerRadius: 13))
+                        .shadow(color: .black.opacity(0.22), radius: 9, y: 4)
+                        .frame(width: max(1, proxy.size.width - 12))
+                        .position(x: proxy.size.width / 2,
+                                  y: fingerY - proxy.frame(in: .global).minY)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "ede0d1")).ignoresSafeArea())
+        .onDisappear { endReorder() }
     }
 
+    private var grip: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.body.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 44, height: 49)
+            .contentShape(Rectangle())
+    }
+    private func rowTitle(_ card: Card) -> some View {
+        HStack(spacing: 12) {
+            Capsule().fill(Palette.accent(card.color)).frame(width: 4, height: 26).accessibilityHidden(true)
+            Text(card.title).font(.body.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 49)
+        .contentShape(Rectangle())
+    }
+    private func endReorder() {
+        dragId = nil
+        reordering = false
+    }
     private func reorder(_ dragged: String, at y: CGFloat) {
         guard let from = store.cards.firstIndex(where: { $0.id == dragged }),
               let source = rowBounds[dragged] else { return }
@@ -669,10 +743,15 @@ struct NotesDrawer: View {
         }
         guard let target = eligible.min(by: { abs(y - $0.value.midY) < abs(y - $1.value.midY) }),
               let to = store.cards.firstIndex(where: { $0.id == target.key }) else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
             store.moveCard(from: from, to: to, animate: false)
         }
     }
+}
+
+private struct ComposerFrame: PreferenceKey {
+    static let defaultValue: CGRect = .null
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
 }
 
 private struct DrawerRowBounds: PreferenceKey {
@@ -682,7 +761,7 @@ private struct DrawerRowBounds: PreferenceKey {
     }
 }
 
-// Solo captura la pulsación sobre los tres puntos; el resto sigue siendo List.
+// Solo captura la pulsación sobre el tirador; el resto sigue siendo List.
 private struct DrawerHandlePress: UIViewRepresentable {
     var onPress: (UIGestureRecognizer.State, CGFloat) -> Void
 
@@ -712,6 +791,9 @@ private struct DrawerHandlePress: UIViewRepresentable {
 struct EdgePanView: UIViewRepresentable {
     let canOpen: Bool
     let closeBoundary: CGFloat?
+    let canCloseByDrag: Bool
+    let headerBottom: CGFloat
+    let dismissOutside: CGRect?
     let close: () -> Void
     var onPan: (CGFloat, Bool?) -> Void
 
@@ -724,7 +806,11 @@ struct EdgePanView: UIViewRepresentable {
     func updateUIView(_ view: Probe, context: Context) {
         view.pan.isEnabled = canOpen
         view.closeTap.isEnabled = closeBoundary != nil
+        view.closePan.isEnabled = closeBoundary != nil && canCloseByDrag
+        view.keyboardTap.isEnabled = dismissOutside != nil
         view.closeBoundary = closeBoundary
+        view.headerBottom = headerBottom
+        view.dismissOutside = dismissOutside
         view.onClose = close
         view.onPan = onPan
     }
@@ -734,10 +820,18 @@ struct EdgePanView: UIViewRepresentable {
     final class Probe: UIView, UIGestureRecognizerDelegate {
         var onPan: ((CGFloat, Bool?) -> Void)?
         var closeBoundary: CGFloat?
+        var headerBottom: CGFloat = 0
+        var dismissOutside: CGRect?
         var onClose: (() -> Void)?
         lazy var closeTap: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
             tap.delegate = self
+            return tap
+        }()
+        lazy var keyboardTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            tap.delegate = self
+            tap.cancelsTouchesInView = false
             return tap
         }()
         private weak var currentWindow: UIWindow?
@@ -747,35 +841,64 @@ struct EdgePanView: UIViewRepresentable {
             pan.delegate = self
             return pan
         }()
+        lazy var closePan: UIPanGestureRecognizer = {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            pan.delegate = self
+            pan.maximumNumberOfTouches = 1
+            return pan
+        }()
+        var gestures: [UIGestureRecognizer] { [pan, closeTap, closePan, keyboardTap] }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
             disconnect()
             if let window {
                 currentWindow = window
-                window.addGestureRecognizer(pan)
-                window.addGestureRecognizer(closeTap)
+                gestures.forEach(window.addGestureRecognizer)
             }
         }
 
         func disconnect() {
-            currentWindow?.removeGestureRecognizer(pan)
-            currentWindow?.removeGestureRecognizer(closeTap)
+            if let currentWindow { gestures.forEach(currentWindow.removeGestureRecognizer) }
             currentWindow = nil
         }
 
-        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            let point = touch.location(in: currentWindow)
+            if gestureRecognizer === keyboardTap {
+                guard let dismissOutside else { return false }
+                return !dismissOutside.contains(point)
+            }
             if gestureRecognizer === closeTap {
                 guard let closeBoundary else { return false }
-                return gestureRecognizer.location(in: currentWindow).x >= closeBoundary
+                return point.x >= closeBoundary
             }
-            let velocity = pan.velocity(in: pan.view)
-            return velocity.x > abs(velocity.y) * 1.25
+            if gestureRecognizer === closePan {
+                guard let closeBoundary else { return false }
+                // La franja a la derecha y la cabecera cierran; las filas conservan su papelera.
+                return point.x >= closeBoundary || point.y <= headerBottom
+            }
+            return true
         }
 
-        @objc private func tapped(_ recognizer: UITapGestureRecognizer) { onClose?() }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            gestureRecognizer === keyboardTap || otherGestureRecognizer === keyboardTap
+        }
 
-        @objc private func handle(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === closeTap || gestureRecognizer === keyboardTap { return true }
+            guard let drag = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let velocity = drag.velocity(in: drag.view)
+            return (drag === closePan ? -velocity.x : velocity.x) > abs(velocity.y) * 1.25
+        }
+
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
+            if recognizer === keyboardTap { currentWindow?.endEditing(true) }
+            else { onClose?() }
+        }
+
+        @objc private func handle(_ recognizer: UIPanGestureRecognizer) {
             let x = recognizer.translation(in: recognizer.view).x
             switch recognizer.state {
             case .changed: onPan?(x, nil)
@@ -834,24 +957,15 @@ struct DockView: View {
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .animation(.easeOut(duration: 0.06), value: recorder.levels)
                 } else {
-                    ZStack(alignment: .topLeading) {
-                        if (mode == 0 ? ai.draftText : text).isEmpty {
-                            Text(mode == 0 ? "Qué quieres anotar..?" : "Qué quieres buscar..?")
-                                .font(.system(size: 17))
-                                .foregroundColor(Color(hex: "8a8378"))
-                                .padding(.top, 4)
-                        }
-                        TextField("", text: mode == 0
-                            ? $ai.draftText
-                            : $text,
-                                  axis: .vertical)
-                            .font(.system(size: 17))
-                            .foregroundColor(.black)
-                            .tint(.black)
-                            .lineLimit(1...6)
-                            .focused($focused)
-                            .accessibilityIdentifier("notas-composer")
-                    }
+                    TextField("", text: mode == 0 ? $ai.draftText : $text,
+                              prompt: Text(mode == 0 ? "¿Qué quieres anotar?" : "¿Qué quieres buscar?")
+                                .foregroundColor(Color(hex: "6c645a")), axis: .vertical)
+                        .font(.system(size: 17))
+                        .foregroundColor(.black)
+                        .tint(.black)
+                        .lineLimit(1...6)
+                        .focused($focused)
+                        .accessibilityIdentifier("notas-composer")
                     .frame(minHeight: 30, alignment: .topLeading)
                 }
                 HStack(spacing: 14) {
@@ -897,6 +1011,9 @@ struct DockView: View {
                                     .frame(width: 46, height: 46)
                                     .glassSurface(radius: 23, tint: .black, tintOpacity: 0.62)
                             }
+                            .accessibilityLabel("Enviar")
+                            .accessibilityIdentifier("notas-send")
+                            .disabled(ai.busy)
                         } else if mode == 0 {
                             Button(action: startRecording) {
                                 Image(systemName: "mic.fill")
@@ -920,6 +1037,7 @@ struct DockView: View {
         .animation(.easeOut(duration: 0.2), value: mode)
         .animation(.easeOut(duration: 0.2), value: recorder.recording)
         .onChange(of: focused) { keyboardOpen = $0 }
+        .onChange(of: keyboardOpen) { _, open in if !open { focused = false } }
         .onChange(of: ai.shareRevision) { _ in mode = 0 }
         .onChange(of: ai.draftText) { oldValue, newValue in
             let continued = ListContinuation.applying(to: newValue, previous: oldValue)
@@ -961,6 +1079,7 @@ struct DockView: View {
     }
 
     func send() {
+        focused = false
         if mode == 1 {
             let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
             text = ""
@@ -1101,6 +1220,7 @@ struct SearchView: View {
 
 // MARK: - Editar nota
 struct EditSheet: View {
+    @State private var showIcons = false
     let cardId: String
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
@@ -1116,18 +1236,38 @@ struct EditSheet: View {
                             set: { store.updateCard(id: card.id, title: $0) }))
                     }
                     Section("Icono") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
-                            ForEach(Palette.icons, id: \.self) { ic in
-                                Button(action: { store.updateCard(id: card.id, icon: ic) }) {
-                                    Image(systemName: ic)
-                                        .font(.system(size: 18, weight: .semibold))
-                                        .foregroundColor(Palette.accent(card.color))
-                                        .frame(width: 44, height: 44)
-                                        .background(Palette.accent(card.color)
-                                            .opacity(card.icon == ic ? 0.3 : 0.12))
-                                        .cornerRadius(12)
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { showIcons.toggle() }
+                        } label: {
+                            HStack(spacing: 12) {
+                                CardIcon(card: card, size: 18)
+                                Text("Cambiar icono").foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: showIcons ? "chevron.up" : "chevron.down")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("note-icon-toggle")
+                        if showIcons {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 6)], spacing: 8) {
+                                ForEach(Palette.icons, id: \.self) { ic in
+                                    Button {
+                                        store.updateCard(id: card.id, icon: ic)
+                                        withAnimation(.easeInOut(duration: 0.2)) { showIcons = false }
+                                    } label: {
+                                        Image(systemName: ic)
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundStyle(Palette.accent(card.color))
+                                            .frame(width: 42, height: 44)
+                                            .background(Palette.accent(card.color).opacity(card.icon == ic ? 0.3 : 0.12),
+                                                        in: RoundedRectangle(cornerRadius: 12))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("note-icon-\(ic)")
+                                    .accessibilityAddTraits(card.icon == ic ? .isSelected : [])
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
                     }
@@ -1341,6 +1481,8 @@ struct SettingsView: View {
                 }
             }
         }
+        .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+        .environment(\.colorScheme, isDark ? .dark : .light)
     }
     func testKey() {
         Keychain.saveGeminiKey(key.trimmingCharacters(in: .whitespacesAndNewlines))

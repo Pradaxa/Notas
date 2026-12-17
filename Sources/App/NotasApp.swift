@@ -5,11 +5,23 @@ import UIKit
 struct NotasApp: App {
     @StateObject private var store: Store
     @StateObject private var ai: AIController
+    @Environment(\.scenePhase) private var phase
     @AppStorage("appearance") private var appearance = "system"
 
     init() {
         let s = Store()
         s.load()
+        #if targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_LONG_HOME"] != nil,
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil, s.cards.count == 3 {
+            for index in 1...14 {
+                s.makeCard(title: "Prueba \(index)", icon: nil, color: nil, size: "wide", kind: "note")
+            }
+        }
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_APPEARANCE"] == "light" {
+            UserDefaults.standard.set("light", forKey: "appearance")
+        }
+        #endif
         _store = StateObject(wrappedValue: s)
         _ai = StateObject(wrappedValue: AIController(store: s))
     }
@@ -17,17 +29,15 @@ struct NotasApp: App {
     var body: some Scene {
         WindowGroup {
             HomeView()
-                .animation(.easeInOut(duration: 0.55), value: appearance)
                 .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
                 .environmentObject(store)
                 .environmentObject(ai)
-                .onChange(of: appearance) { _ in
-                    // Fundido suave de toda la app al cambiar claro/oscuro.
-                    if let w = UIApplication.shared.connectedScenes
-                        .compactMap({ $0 as? UIWindowScene }).first?.windows.first {
-                        UIView.transition(with: w, duration: 0.55,
-                                          options: [.transitionCrossDissolve, .allowAnimatedContent]) {}
-                    }
+                .onChange(of: phase) { _, state in
+                    if state != .active { dismissKeyboard() }
+                }
+                .onReceive(NotificationCenter.default.publisher(
+                    for: UIScene.willDeactivateNotification)) { notice in
+                    (notice.object as? UIWindowScene)?.windows.forEach { $0.endEditing(true) }
                 }
                 .onAppear { ai.processSharedInbox() }
                 .onOpenURL { ai.handleShareURL($0) }
@@ -40,6 +50,11 @@ struct NotasApp: App {
         }
     }
 
+    private func dismissKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+    }
+
     @ViewBuilder private var simulatorShareControl: some View {
         #if targetEnvironment(simulator)
         if let raw = ProcessInfo.processInfo.environment["NOTAS_UI_TEST_WEB_ACTIVITY"], let page = URL(string: raw) {
@@ -50,6 +65,15 @@ struct NotasApp: App {
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("uitest-web-activity")
+        }
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_AI"] != nil,
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil {
+            Button("Simular texto compartido") {
+                guard let url = URL(string: "pradaxanotas://share?text=Borra%20Ideas") else { return }
+                ai.handleShareURL(url)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("uitest-shared-command")
         }
         #endif
     }

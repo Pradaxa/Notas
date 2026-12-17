@@ -1,0 +1,96 @@
+name: Notas revision privada
+
+on:
+  push:
+    branches: ['test/notas-dic17']
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          ls /Applications | grep -i xcode || true
+          test -d /Applications/Xcode_26.3.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
+          xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d . -f1)" -ge 26
+          brew install xcodegen
+          xcodegen
+
+      - name: Pruebas de interfaz en iPhone
+        run: |
+          set -eo pipefail
+          DEVICE=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | .[0].udid')
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcodebuild test -project Notas.xcodeproj -scheme Notas \
+            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -derivedDataPath build-sim -parallel-testing-enabled NO \
+            -only-testing:NotasUITests CODE_SIGNING_ALLOWED=NO -resultBundlePath NotasUITests.xcresult
+
+      - name: Extraer capturas de las pruebas
+        if: always()
+        run: |
+          if [ -d NotasUITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path NotasUITests.xcresult --output-path xctest-capturas
+          fi
+
+      - name: Build IPA (sin firmar)
+        run: |
+          xcodebuild \
+            -project Notas.xcodeproj \
+            -scheme Notas \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="0.1.${{ github.run_number }}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build
+
+      - name: Empaquetar IPA
+        run: |
+          mkdir -p Payload
+          cp -R "build/Build/Products/Release-iphoneos/Notas.app" Payload/
+          APP="Payload/Notas.app"
+          # Firma ad-hoc solo para embeber los entitlements; AltStore vuelve a firmar al instalar.
+          codesign --force --sign "-" --entitlements Entitlements/Share.entitlements "$APP/PlugIns/NotasShare.appex"
+          codesign --force --sign "-" --entitlements Entitlements/App.entitlements "$APP"
+          for X in "$APP" "$APP/PlugIns/NotasShare.appex"; do
+            if ! codesign -d --entitlements :- "$X" 2>/dev/null | grep -q application-groups; then
+              echo "FALTAN entitlements de App Group en $X"; exit 1
+            fi
+          done
+          ls "$APP" | head -30
+          zip -r -q Notas.ipa Payload
+          ls -lh Notas.ipa
+
+      - name: Cifrar salida de revision
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p salida
+          if [ -d xctest-capturas ]; then cp -R xctest-capturas salida/; fi
+          if [ -f Notas.ipa ]; then
+            cp Notas.ipa salida/
+            (cd salida && shasum -a 256 Notas.ipa > Notas.ipa.sha256)
+          fi
+          if [ -z "$(ls -A salida)" ]; then printf '%s\n' 'Sin salida de compilación' > salida/estado.txt; fi
+          zip -qr revision.zip salida
+          /usr/bin/openssl cms -encrypt -binary -in revision.zip -out revision.cms \
+            -outform DER -aes-256-cbc .github/notas-review-cert.pem
+
+      - name: Guardar salida cifrada
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notas-revision-cifrada
+          path: revision.cms
+          if-no-files-found: error
+          retention-days: 3

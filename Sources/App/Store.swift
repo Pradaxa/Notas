@@ -32,7 +32,10 @@ enum Keychain {
 final class Store: ObservableObject {
     @Published var cards: [Card] = []
     @Published var toast: String? = nil
+    private var pendingDraftItems: [String: String] = [:]
     private var undoSnapshot: Data? = nil
+    private var noteUndo: (before: [Card], after: [Card])?
+    private var noteUndoExpiry: Task<Void, Never>?
     private var toastTask: Task<Void, Never>? = nil
 
     private var baseDir: URL {
@@ -60,7 +63,12 @@ final class Store: ObservableObject {
     func load() {
         if let data = try? Data(contentsOf: dataFile),
            let decoded = try? JSONDecoder().decode([Card].self, from: data) {
-            cards = decoded
+            cards = decoded.filter { $0.isDraft != true || $0.hasDraftContent }.map { original in
+                var card = original
+                card.isDraft = nil
+                return card
+            }
+            if cards != decoded { save() }
         } else {
             cards = [
                 Card(title: "Hoy", icon: "sun.max.fill", color: "peach", size: "wide", kind: "list",
@@ -88,8 +96,9 @@ final class Store: ObservableObject {
         if undo { undoSnapshot = try? JSONEncoder().encode(cards) }
         toastTask?.cancel()
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { toast = text }
+        let duration: UInt64 = noteUndo != nil ? 9_000_000_000 : 3_200_000_000
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
+            try? await Task.sleep(nanoseconds: duration)
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil }
@@ -97,8 +106,21 @@ final class Store: ObservableObject {
             }
         }
     }
-    var canUndo: Bool { undoSnapshot != nil }
+    var canUndo: Bool { undoSnapshot != nil || noteUndo != nil }
     func runUndo() {
+        if let undo = noteUndo {
+            guard cards == undo.after else {
+                expireNoteUndo()
+                showToast("Ya hay cambios posteriores. No se deshizo la operación")
+                return
+            }
+            guard writeCards(undo.before) else { return }
+            noteUndoExpiry?.cancel()
+            noteUndo = nil
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = undo.before }
+            showToast("Cambio deshecho")
+            return
+        }
         guard let snap = undoSnapshot,
               let restored = try? JSONDecoder().decode([Card].self, from: snap) else { return }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = restored }
@@ -108,17 +130,90 @@ final class Store: ObservableObject {
     }
     func snapshot() -> Data? { try? JSONEncoder().encode(cards) }
 
+    private func writeCards(_ proposed: [Card]) -> Bool {
+        do {
+            let data = try JSONEncoder().encode(proposed)
+            try data.write(to: dataFile, options: .atomic)
+            return true
+        } catch {
+            showToast("No pude guardar el cambio")
+            return false
+        }
+    }
+
+    func applyNoteChange(_ change: NoteChange) -> Bool {
+        guard let source = idx(change.source.id), cards[source] == change.source else { return false }
+        var proposed = cards
+        if let destination = change.destination {
+            guard let target = idx(destination.id), target != source, cards[target] == destination else { return false }
+            var usedBlocks = Set(proposed[target].blocks.map(\.id))
+            proposed[target].blocks += change.source.blocks.map { old in
+                var block = old
+                if !usedBlocks.insert(block.id).inserted {
+                    block.id = UUID().uuidString
+                    usedBlocks.insert(block.id)
+                }
+                return block
+            }
+            var usedItems = Set(proposed[target].items.map(\.id))
+            proposed[target].items += change.source.items.map { old in
+                var item = old
+                if !usedItems.insert(item.id).inserted {
+                    item.id = UUID().uuidString
+                    usedItems.insert(item.id)
+                }
+                return item
+            }
+        }
+        proposed.remove(at: source)
+        guard writeCards(proposed) else { return false }
+        expireNoteUndo()
+        undoSnapshot = nil
+        noteUndo = (cards, proposed)
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = proposed }
+        showToast(change.isDeletion ? "Nota borrada" : "Notas fusionadas")
+        noteUndoExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(9))
+            guard !Task.isCancelled else { return }
+            self?.expireNoteUndo()
+        }
+        return true
+    }
+    private func expireNoteUndo() {
+        noteUndoExpiry?.cancel()
+        guard let before = noteUndo?.before else { return }
+        noteUndo = nil
+        // Solo suelta adjuntos que antes estaban referenciados y ya no usa ninguna nota.
+        let live = Set(cards.flatMap(\.blocks).compactMap { $0.file })
+        for block in before.flatMap(\.blocks) {
+            guard let file = block.file, UUID(uuidString: file) != nil, !live.contains(file) else { continue }
+            if block.type == "image" { try? FileManager.default.removeItem(at: imageURL(file)) }
+            if block.type == "video" { try? FileManager.default.removeItem(at: videoURL(file)) }
+        }
+    }
+
     // MARK: Tarjetas
     @discardableResult
-    func makeCard(title: String, icon: String?, color: String?, size: String?, kind: String?) -> Card {
+    func makeCard(title: String, icon: String?, color: String?, size: String?, kind: String?, isDraft: Bool = false) -> Card {
         let c = Card(title: String(title.prefix(40)).isEmpty ? "Nueva" : String(title.prefix(40)),
                      icon: Palette.icons.contains(icon ?? "") ? icon! : "note.text",
                      color: Palette.colors[color ?? ""] != nil ? color! : Palette.keys[cards.count % Palette.keys.count],
                      size: ["sq", "wide", "tall"].contains(size ?? "") ? size! : "sq",
-                     kind: kind == "note" ? "note" : "list")
+                     kind: kind == "note" ? "note" : "list", isDraft: isDraft ? true : nil)
         withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) { cards.append(c) }
         save()
         return c
+    }
+    func stageDraftItem(cardId: String, text: String) {
+        if card(cardId)?.isDraft == true { pendingDraftItems[cardId] = text }
+    }
+    func discardEmptyDraft(id: String) {
+        let pending = pendingDraftItems.removeValue(forKey: id)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let i = idx(id), cards[i].isDraft == true else { return }
+        if !pending.isEmpty { cards[i].items.append(Item(text: pending)) }
+        if cards[i].hasDraftContent { cards[i].isDraft = nil }
+        else { cards.remove(at: i) }
+        save()
     }
     func updateCard(id: String, title: String? = nil, icon: String? = nil, color: String? = nil, size: String? = nil, animateSize: Bool = true) {
         guard let i = idx(id) else { return }
@@ -235,6 +330,16 @@ final class Store: ObservableObject {
         guard let i = idx(cardId), let j = cards[i].blocks.firstIndex(where: { $0.id == blockId }) else { return }
         cards[i].blocks[j].text = text
         save()
+    }
+    func updateOrStartTextBlock(cardId: String, block: Block, text: String) {
+        guard let c = card(cardId) else { return }
+        if c.blocks.contains(where: { $0.id == block.id }) {
+            updateTextBlock(cardId: cardId, blockId: block.id, text: text)
+        } else if !text.isEmpty, c.isNote {
+            var starter = block
+            starter.text = text
+            addBlock(cardId: cardId, block: starter)
+        }
     }
     func deleteBlock(cardId: String, blockId: String) {
         guard let i = idx(cardId) else { return }
