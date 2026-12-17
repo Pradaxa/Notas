@@ -707,7 +707,7 @@ struct EdgePanView: UIViewRepresentable {
             currentWindow = nil
         }
 
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             let velocity = pan.velocity(in: pan.view)
             return velocity.x > abs(velocity.y) * 1.25
         }
