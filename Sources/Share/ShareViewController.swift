@@ -1,28 +1,29 @@
+import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
 /// Compartir -> Notas: guarda enlace/texto/foto/vídeo en la bandeja compartida.
 /// Al abrir Notas cae en la caja Anotar como borrador; nada se guarda hasta enviar.
 final class ShareViewController: UIViewController {
-    private let label = UILabel()
+    private let status = ShareStatus()
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
-        label.text = "Pasando a Notas…"
-        label.font = .preferredFont(forTextStyle: .headline)
-        label.textAlignment = .center
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
+        let host = UIHostingController(rootView: ShareStatusView(status: status))
+        addChild(host)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(host.view)
         NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
-            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24)
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+        host.didMove(toParent: self)
         Task { await collect() }
     }
     private func finish(ok: Bool) {
-        label.text = ok ? "Abriendo Notas…" : "No pude guardarlo"
+        status.message = ok ? "Abriendo Notas…" : "No pude guardarlo"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             if ok { self.extensionContext?.completeRequest(returningItems: nil) }
             else { self.extensionContext?.cancelRequest(withError: NSError(domain: "NotasShare", code: 1)) }
@@ -91,5 +92,21 @@ final class ShareViewController: UIViewController {
         if !clip.isEmpty { UIPasteboard.general.string = clip }
         openApp(item)
         finish(ok: true)
+    }
+}
+
+private final class ShareStatus: ObservableObject {
+    @Published var message = "Pasando a Notas…"
+}
+
+private struct ShareStatusView: View {
+    @ObservedObject var status: ShareStatus
+    var body: some View {
+        Text(status.message)
+            .font(.headline)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemBackground))
     }
 }

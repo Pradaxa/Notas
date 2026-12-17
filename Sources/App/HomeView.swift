@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import PhotosUI
 import UniformTypeIdentifiers
 
@@ -96,6 +97,7 @@ struct HomeView: View {
     @State private var dragPoint: CGPoint = .zero
     @State private var menuOpen = false
     @State private var drawerDrag: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardOpen = false
     @State private var resizingId: String? = nil
     @State private var resizeDelta: CGSize = .zero
@@ -105,90 +107,102 @@ struct HomeView: View {
             let maxW = min(geo.size.width, 560)
             let m = GridMetrics(maxW: maxW)
             let placed = m.place(store.cards)
-            ZStack(alignment: .top) {
-                (editing ? Color(hex: "241a12") : dark ? Color(hex: "1c1410") : Color(uiColor: .systemGroupedBackground))
-                    .ignoresSafeArea()
-                    .animation(.easeOut(duration: 0.3), value: editing)
-                VStack(spacing: 0) {
-                    topBar
-                    ScrollView {
-                        ZStack(alignment: .topLeading) {
-                            Color.clear.frame(width: maxW, height: placed.height)
-                                .contentShape(Rectangle())
-                                .onTapGesture { if editing { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } } }
-                            ForEach(store.cards) { card in
-                                cell(card, m: m, origins: placed.origins)
-                            }
-                        }
-                        .coordinateSpace(name: "grid")
-                        .frame(width: maxW, height: placed.height)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .scrollDisabled(editing)
-                }
-                if keyboardOpen {
-                    Color.clear.contentShape(Rectangle())
-                        .onTapGesture {
-                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                        }
-                        .padding(.bottom, 190)
-                }
-                VStack(spacing: 2) {
-                    Spacer()
-                    if ai.busy {
-                        SiriThinking(text: ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    } else if let toast = store.toast {
-                        HStack(spacing: 14) {
-                            Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                            if store.canUndo {
-                                Button("Deshacer") { store.runUndo() }
-                                    .font(.system(size: 14, weight: .bold))
-                            }
-                        }
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 18).padding(.vertical, 11)
-                        .background(Color(hex: "f7f5ef"))
-                        .cornerRadius(99)
-                        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
-                }
-                // Cajón hamburguesa de verdad: entra desde la izquierda,
-                // se abre deslizando desde el borde y se cierra igual.
-                if menuOpen || drawerDrag > 0 {
-                    Color.black.opacity(0.45 * min(1, (menuOpen ? 1 : drawerDrag / 280)))
+            let drawerWidth = min(300, geo.size.width * 0.78)
+            let reveal = min(drawerWidth, max(0, (menuOpen ? drawerWidth : 0) + drawerDrag))
+            ZStack(alignment: .topLeading) {
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                NotesDrawer(openCard: { id in
+                    setMenu(false)
+                    openId = id
+                })
+                .frame(width: drawerWidth)
+                .accessibilityAction(.escape) { setMenu(false) }
+                .allowsHitTesting(menuOpen)
+                .accessibilityHidden(!menuOpen)
+
+                ZStack(alignment: .top) {
+                    (editing ? Color(hex: "241a12") : dark ? Color(hex: "1c1410") : Color(uiColor: .systemGroupedBackground))
                         .ignoresSafeArea()
-                        .onTapGesture { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = false; drawerDrag = 0 } }
-                    NotesDrawer(openCard: { id in
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = false }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
-                    })
-                    .frame(width: 300)
-                    .offset(x: -(geo.size.width - 300) / 2 + (menuOpen ? 0 : -300) + (menuOpen ? min(0, drawerDrag) : max(0, drawerDrag)))
-                    .simultaneousGesture(DragGesture(minimumDistance: 24)
-                        .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) * 2 { drawerDrag = v.translation.width } }
-                        .onEnded { v in
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
-                                if v.translation.width < -70 { menuOpen = false }
-                                drawerDrag = 0
+                        .animation(.easeOut(duration: 0.3), value: editing)
+                    VStack(spacing: 0) {
+                        topBar
+                        ScrollView {
+                            ZStack(alignment: .topLeading) {
+                                Color.clear.frame(width: maxW, height: placed.height)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if editing { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } } }
+                                ForEach(store.cards) { card in
+                                    cell(card, m: m, origins: placed.origins)
+                                }
                             }
-                        })
+                            .coordinateSpace(name: "grid")
+                            .frame(width: maxW, height: placed.height)
+                            .frame(maxWidth: .infinity)
+                        }
+                        .scrollDisabled(editing)
+                    }
+                    if keyboardOpen {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture {
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                            }
+                            .padding(.bottom, 190)
+                    }
+                    VStack(spacing: 2) {
+                        Spacer()
+                        if ai.busy {
+                            SiriThinking(text: ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        } else if let toast = store.toast {
+                            HStack(spacing: 14) {
+                                Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                                if store.canUndo {
+                                    Button("Deshacer") { store.runUndo() }
+                                        .font(.system(size: 14, weight: .bold))
+                                }
+                            }
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 18).padding(.vertical, 11)
+                            .background(Color(hex: "f7f5ef"))
+                            .cornerRadius(99)
+                            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                        DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
+                    }
                 }
+                .accessibilityHidden(menuOpen)
+                .allowsHitTesting(!menuOpen)
+                .overlay {
+                    if menuOpen {
+                        Button { setMenu(false) } label: {
+                            Color.black.opacity(0.23).ignoresSafeArea().contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cerrar menú")
+                        .accessibilityIdentifier("close-drawer")
+                        .gesture(DragGesture(minimumDistance: 15)
+                            .onChanged { value in
+                                let t = value.translation
+                                guard !reduceMotion else { return }
+                                drawerDrag = abs(t.width) > abs(t.height) * 1.4 ? min(0, t.width) : 0
+                            }
+                            .onEnded { value in
+                                let t = value.translation
+                                setMenu(!(t.width < -55 && abs(t.width) > abs(t.height) * 1.4))
+                            })
+                    }
+                }
+                .offset(x: reveal)
             }
+            .background(EdgePanView(active: !editing && !keyboardOpen && !menuOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen) { progress, finished in
+                if let completed = finished {
+                    setMenu(completed && progress > min(70, drawerWidth / 3))
+                } else {
+                    drawerDrag = reduceMotion ? 0 : min(max(progress, 0), drawerWidth)
+                }
+            })
         }
-        .background(EdgePanView { progress, ended in
-            if menuOpen { return }
-            if ended {
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
-                    if progress > 70 { menuOpen = true }
-                    drawerDrag = 0
-                }
-            } else {
-                drawerDrag = min(max(progress, 0), 300)
-            }
-        })
         .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id })) { s in
             DetailView(cardId: s.id)
         }
@@ -205,6 +219,13 @@ struct HomeView: View {
 
     }
 
+    private func setMenu(_ open: Bool) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
+            menuOpen = open
+            drawerDrag = 0
+        }
+    }
+
     var topBar: some View {
         HStack(spacing: 8) {
             if editing {
@@ -214,11 +235,12 @@ struct HomeView: View {
                     .foregroundColor(.white)
                     .frame(minHeight: 44)
             } else {
-                Button(action: { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = true } }) {
+                Button(action: { setMenu(true) }) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
+                .accessibilityLabel("Abrir menú")
                 .accessibilityIdentifier("menu")
                 Spacer()
                 Button(action: {
@@ -234,6 +256,8 @@ struct HomeView: View {
                         .frame(width: 44, height: 44)
                         .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
+                .accessibilityLabel("Ajustes")
+                .accessibilityIdentifier("settings")
             }
         }
         .foregroundColor(editing ? .white : Color(uiColor: .label))
@@ -528,6 +552,7 @@ struct NotesDrawer: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("drawer-card-\(card.title)")
                     .listRowBackground(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
@@ -556,10 +581,7 @@ struct NotesDrawer: View {
             .toolbar { EditButton() }
         }
         .frame(maxHeight: .infinity)
-        .background(scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef"))
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
-        .padding(.vertical, 10).padding(.leading, 8)
+        .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef")).ignoresSafeArea())
     }
 }
 
@@ -582,36 +604,57 @@ struct DrawerDropDelegate: DropDelegate {
 // Gesto nativo de borde de pantalla (UIKit): solo borde izquierdo,
 // no bloquea toques en el resto de la app.
 struct EdgePanView: UIViewRepresentable {
-    var onPan: (CGFloat, Bool) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(onPan: onPan) }
-    func makeUIView(context: Context) -> UIView {
-        let v = UIView()
-        v.isUserInteractionEnabled = false
-        DispatchQueue.main.async {
-            guard let window = v.window, context.coordinator.recognizer == nil else { return }
-            let r = UIScreenEdgePanGestureRecognizer(target: context.coordinator,
-                                                     action: #selector(Coordinator.handle(_:)))
-            r.edges = .left
-            window.addGestureRecognizer(r)
-            context.coordinator.recognizer = r
-            context.coordinator.window = window
+    let active: Bool
+    var onPan: (CGFloat, Bool?) -> Void
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.isUserInteractionEnabled = false
+        return probe
+    }
+
+    func updateUIView(_ view: Probe, context: Context) {
+        view.pan.isEnabled = active
+        view.onPan = onPan
+    }
+
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.disconnect() }
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var onPan: ((CGFloat, Bool?) -> Void)?
+        private weak var currentWindow: UIWindow?
+        lazy var pan: UIScreenEdgePanGestureRecognizer = {
+            let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
+            pan.edges = .left
+            pan.delegate = self
+            return pan
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            disconnect()
+            if let window {
+                currentWindow = window
+                window.addGestureRecognizer(pan)
+            }
         }
-        return v
-    }
-    func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.onPan = onPan }
-    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
-        if let r = coordinator.recognizer { coordinator.window?.removeGestureRecognizer(r) }
-    }
-    final class Coordinator: NSObject {
-        var onPan: (CGFloat, Bool) -> Void
-        var recognizer: UIScreenEdgePanGestureRecognizer?
-        weak var window: UIWindow?
-        init(onPan: @escaping (CGFloat, Bool) -> Void) { self.onPan = onPan }
-        @objc func handle(_ r: UIScreenEdgePanGestureRecognizer) {
-            let x = r.translation(in: r.view).x
-            switch r.state {
-            case .changed: onPan(x, false)
-            case .ended, .cancelled, .failed: onPan(x, true)
+
+        func disconnect() {
+            currentWindow?.removeGestureRecognizer(pan)
+            currentWindow = nil
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            let velocity = pan.velocity(in: pan.view)
+            return velocity.x > abs(velocity.y) * 1.25
+        }
+
+        @objc private func handle(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+            let x = recognizer.translation(in: recognizer.view).x
+            switch recognizer.state {
+            case .changed: onPan?(x, nil)
+            case .ended: onPan?(x, true)
+            case .cancelled, .failed: onPan?(0, false)
             default: break
             }
         }

@@ -23,10 +23,38 @@ jobs:
       - name: Toolchain
         run: |
           ls /Applications | grep -i xcode || true
-          sudo xcode-select -s /Applications/Xcode_26.3.app || true
+          test -d /Applications/Xcode_26.3.app
+          sudo xcode-select -s /Applications/Xcode_26.3.app
           xcodebuild -version
+          test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d . -f1)" -ge 26
           brew install xcodegen
           xcodegen
+
+      - name: Pruebas de interfaz en iPhone
+        run: |
+          set -eo pipefail
+          DEVICE=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | .[0].udid')
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcodebuild test -project Notas.xcodeproj -scheme Notas \
+            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -derivedDataPath build-sim -parallel-testing-enabled NO \
+            -only-testing:NotasUITests CODE_SIGNING_ALLOWED=NO -resultBundlePath NotasUITests.xcresult
+
+      - name: Extraer capturas de las pruebas
+        if: always()
+        run: |
+          if [ -d NotasUITests.xcresult ]; then
+            xcrun xcresulttool export attachments --path NotasUITests.xcresult --output-path xctest-capturas
+          fi
+
+      - name: Guardar capturas de las pruebas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: notas-capturas
+          path: xctest-capturas
+          if-no-files-found: warn
 
       - name: Build IPA (sin firmar)
         run: |
