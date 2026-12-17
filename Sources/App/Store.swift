@@ -293,3 +293,40 @@ final class Store: ObservableObject {
         return f.string(from: Date())
     }
 }
+
+// MARK: - Exportar / importar (JSON con fotos y vídeos dentro)
+struct ExportDoc: Codable {
+    var version = 1
+    var cards: [Card]
+    var media: [String: String] = [:]   // id -> base64
+}
+extension Store {
+    func exportData() -> Data? {
+        var media: [String: String] = [:]
+        for c in cards { for b in c.blocks {
+            if b.type == "image", let f = b.file, let d = try? Data(contentsOf: imageURL(f)) {
+                media[f] = d.base64EncodedString()
+            }
+            if b.type == "video", let f = b.file, let d = try? Data(contentsOf: videoURL(f)) {
+                media[f] = d.base64EncodedString()
+            }
+        } }
+        let enc = JSONEncoder(); enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try? enc.encode(ExportDoc(cards: cards, media: media))
+    }
+    @discardableResult
+    func importData(_ data: Data) -> Bool {
+        guard let doc = try? JSONDecoder().decode(ExportDoc.self, from: data) else { return false }
+        for (id, b64) in doc.media {
+            guard let d = Data(base64Encoded: b64) else { continue }
+            let isVideo = doc.cards.contains { $0.blocks.contains { $0.file == id && $0.type == "video" } }
+            try? d.write(to: isVideo ? videoURL(id) : imageURL(id), options: .atomic)
+        }
+        let before = snapshot()
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = doc.cards }
+        save()
+        undoSnapshot = before
+        showToast("Notas importadas")
+        return true
+    }
+}

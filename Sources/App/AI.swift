@@ -314,6 +314,7 @@ final class AIController: ObservableObject {
 final class VoiceRecorder: NSObject, ObservableObject {
     @Published var recording = false
     @Published var seconds = 0
+    @Published var levels: [CGFloat] = Array(repeating: 0.12, count: 28)
     var onFinish: ((String?) -> Void)? = nil
     private var recorder: AVAudioRecorder? = nil
     private var timer: Timer? = nil
@@ -338,12 +339,22 @@ final class VoiceRecorder: NSObject, ObservableObject {
                 AVLinearPCMBitDepthKey: 16
             ]
             recorder = try AVAudioRecorder(url: url, settings: settings)
+            recorder?.isMeteringEnabled = true
             fileURL = url
             recorder?.record()
             recording = true
             seconds = 0
-            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                self?.seconds += 1
+            levels = Array(repeating: 0.12, count: 28)
+            var tick = 0
+            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                tick += 1
+                if tick % 20 == 0 { self.seconds += 1 }
+                self.recorder?.updateMeters()
+                let db = self.recorder?.averagePower(forChannel: 0) ?? -50
+                let level = max(0.08, min(1, CGFloat((db + 50) / 42)))
+                self.levels.removeFirst()
+                self.levels.append(level)
             }
             return true
         } catch { return false }

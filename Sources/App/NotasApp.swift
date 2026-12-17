@@ -5,6 +5,7 @@ import UIKit
 struct NotasApp: App {
     @StateObject private var store: Store
     @StateObject private var ai: AIController
+    @AppStorage("appearance") private var appearance = "system"
 
     init() {
         let s = Store()
@@ -16,6 +17,7 @@ struct NotasApp: App {
     var body: some Scene {
         WindowGroup {
             HomeView()
+                .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
                 .environmentObject(store)
                 .environmentObject(ai)
                 .onAppear { ai.processSharedInbox() }

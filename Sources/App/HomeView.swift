@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct CardIcon: View {
     let card: Card
@@ -65,6 +66,10 @@ struct HomeView: View {
     @State private var settingsOpen = false
     @State private var draggingId: String? = nil
     @State private var dragPoint: CGPoint = .zero
+    @State private var menuOpen = false
+    @State private var keyboardOpen = false
+    @State private var resizingId: String? = nil
+    @State private var resizeDelta: CGSize = .zero
 
     var body: some View {
         GeometryReader { geo in
@@ -72,7 +77,9 @@ struct HomeView: View {
             let m = GridMetrics(maxW: maxW)
             let placed = m.place(store.cards)
             ZStack(alignment: .top) {
-                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
+                (editing ? Color(hex: "241a12") : dark ? Color(hex: "1c1410") : Color(uiColor: .systemGroupedBackground))
+                    .ignoresSafeArea()
+                    .animation(.easeOut(duration: 0.3), value: editing)
                 VStack(spacing: 0) {
                     topBar
                     ScrollView {
@@ -90,37 +97,34 @@ struct HomeView: View {
                     }
                     .scrollDisabled(editing)
                 }
-                VStack {
+                if keyboardOpen {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture {
+                            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        }
+                        .padding(.bottom, 190)
+                }
+                VStack(spacing: 2) {
                     Spacer()
                     if ai.busy {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                            Text(ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
-                                .font(.system(size: 14, weight: .semibold))
+                        SiriThinking(text: ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if let toast = store.toast {
+                        HStack(spacing: 14) {
+                            Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            if store.canUndo {
+                                Button("Deshacer") { store.runUndo() }
+                                    .font(.system(size: 14, weight: .bold))
+                            }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 10)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 18).padding(.vertical, 11)
+                        .background(Color(hex: "f7f5ef"))
                         .cornerRadius(99)
-                        .overlay(RoundedRectangle(cornerRadius: 99).stroke(Color(uiColor: .separator), lineWidth: 1))
-                        .padding(.bottom, 8)
+                        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    DockView { q in searchQuery = q }
-                }
-                if let toast = store.toast {
-                    HStack(spacing: 14) {
-                        Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                        if store.canUndo {
-                            Button("Deshacer") { store.runUndo() }
-                                .font(.system(size: 14, weight: .bold))
-                        }
-                    }
-                    .foregroundColor(Color(uiColor: .systemBackground))
-                    .padding(.horizontal, 18).padding(.vertical, 11)
-                    .background(Color(uiColor: .label))
-                    .cornerRadius(99)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 150)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
                 }
             }
         }
@@ -137,61 +141,119 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $settingsOpen) { SettingsView() }
+        .sheet(isPresented: $menuOpen) {
+            NotesMenuView { id in
+                menuOpen = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
+            }
+        }
     }
 
     var topBar: some View {
         HStack(spacing: 8) {
-            Text("Notas")
-                .font(.system(size: 34, weight: .bold))
-                .frame(maxWidth: .infinity, alignment: .leading)
             if editing {
+                Spacer()
                 Button("Listo") { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } }
                     .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.white)
                     .frame(minHeight: 44)
             } else {
-                Button(action: { _ = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list") }) {
-                    Image(systemName: "plus").font(.system(size: 19, weight: .semibold))
+                Button(action: { menuOpen = true }) {
+                    Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
+                        .frame(width: 44, height: 44)
+                }
+                Spacer()
+                Button(action: {
+                    let c = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list")
+                    openId = c.id
+                }) {
+                    Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
                 }
                 Button(action: { settingsOpen = true }) {
-                    Image(systemName: "gearshape").font(.system(size: 19, weight: .semibold))
+                    Image(systemName: "gearshape").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
                 }
             }
         }
-        .foregroundColor(Color(uiColor: .label))
-        .padding(.horizontal, 16)
+        .foregroundColor(editing ? .white : Color(uiColor: .label))
+        .padding(.horizontal, 12)
         .frame(height: 54)
     }
 
     func cell(_ card: Card, m: GridMetrics, origins: [String: CGPoint]) -> some View {
         let origin = origins[card.id] ?? .zero
-        let size = m.size(for: card.size)
+        let base = m.size(for: card.size)
+        let resizing = resizingId == card.id
+        // Mientras arrastra la esquina, la nota sigue al dedo entre 1x1 y 2x2,
+        // y al soltar encaja en 1x1, 2x1 o 1x2.
+        let preview = resizing
+            ? CGSize(width: min(max(base.width + resizeDelta.width, m.cw), 2 * m.cw + m.gap),
+                     height: min(max(base.height + resizeDelta.height, m.cw), 2 * m.cw + m.gap))
+            : base
         let dragging = draggingId == card.id
-        return CardCell(card: card, dark: dark, editing: editing,
-                        onDelete: { store.deleteCard(id: card.id) },
-                        onCycleSize: {
-                            let seq = ["sq", "wide", "tall"]
-                            let next = seq[((seq.firstIndex(of: card.size) ?? 0) + 1) % 3]
-                            store.updateCard(id: card.id, size: next)
-                        })
-            .frame(width: size.width, height: size.height)
-            .scaleEffect(dragging ? 1.05 : 1)
-            .shadow(color: dragging ? .black.opacity(0.25) : .clear, radius: 18, y: 10)
-            .position(x: dragging ? dragPoint.x : origin.x + size.width / 2,
-                      y: dragging ? dragPoint.y : origin.y + size.height / 2)
-            .zIndex(dragging ? 20 : 0)
-            .modifier(Wiggle(active: editing && !dragging))
-            .gesture(reorderDrag(card), isEnabled: editing)
-            .onTapGesture {
-                if editing { editId = card.id } else { openId = card.id }
-            }
-            .onLongPressGesture(minimumDuration: 0.45) {
-                if !editing {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { editing = true }
+        return ZStack(alignment: .bottomLeading) {
+            CardCell(card: card, dark: dark, editing: editing,
+                     onDelete: { store.deleteCard(id: card.id) })
+            if editing {
+                // Zona de arrastre esquina inferior izquierda, como widgets iOS.
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.9)).frame(width: 30, height: 30)
+                        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .bold)).foregroundColor(.black)
+                        .rotationEffect(.degrees(90))
                 }
+                .frame(width: 52, height: 52)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 1)
+                        .onChanged { v in
+                            if resizingId == nil {
+                                resizingId = card.id
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            }
+                            guard resizingId == card.id else { return }
+                            // La esquina es la inferior izquierda: arrastrar a la
+                            // izquierda ensancha, hacia abajo alarga.
+                            resizeDelta = CGSize(width: -v.translation.width,
+                                                 height: v.translation.height)
+                        }
+                        .onEnded { _ in
+                            let w = preview.width, h = preview.height
+                            let mid = m.cw * 1.5
+                            let target = (w > mid && h <= mid) ? "wide"
+                                : (h > mid && w <= mid) ? "tall"
+                                : (w > mid && h > mid) ? (w >= h ? "wide" : "tall") : "sq"
+                            if target != card.size {
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            }
+                            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                                resizingId = nil
+                                resizeDelta = .zero
+                            }
+                            store.updateCard(id: card.id, size: target)
+                        }
+                )
             }
+        }
+        .frame(width: preview.width, height: preview.height)
+        .scaleEffect(dragging ? 1.05 : 1)
+        .shadow(color: dragging || resizing ? .black.opacity(0.3) : .clear, radius: 18, y: 10)
+        .position(x: dragging ? dragPoint.x : origin.x + preview.width / 2,
+                  y: dragging ? dragPoint.y : origin.y + preview.height / 2)
+        .zIndex(dragging || resizing ? 20 : 0)
+        .modifier(Wiggle(active: editing && !dragging && !resizing))
+        .gesture(reorderDrag(card), isEnabled: editing && !resizing)
+        .onTapGesture {
+            if editing { editId = card.id } else { openId = card.id }
+        }
+        .onLongPressGesture(minimumDuration: 0.45) {
+            if !editing {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { editing = true }
+            }
+        }
     }
 
     func reorderDrag(_ card: Card) -> some Gesture {
@@ -245,7 +307,6 @@ struct CardCell: View {
     let dark: Bool
     let editing: Bool
     let onDelete: () -> Void
-    let onCycleSize: () -> Void
     @EnvironmentObject var store: Store
 
     var body: some View {
@@ -273,18 +334,6 @@ struct CardCell: View {
                 Spacer(minLength: 0)
             }
             .padding(14)
-            if editing {
-                Button(action: onCycleSize) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundColor(Color(uiColor: .label))
-                        .frame(width: 34, height: 34)
-                        .background(Color(uiColor: .systemBackground).opacity(0.75))
-                        .cornerRadius(17)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(8)
-            }
         }
         .overlay(alignment: .topTrailing) {
             if editing {
@@ -354,8 +403,76 @@ struct CardCell: View {
     }
 }
 
-// MARK: - Caja IA: Anotar / Buscar
+// MARK: - Pensando tipo Siri AI
+struct SiriThinking: View {
+    let text: String
+    @State private var spin = false
+    @State private var pulse = false
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(AngularGradient(colors: [.blue, .purple, .pink, .orange, .blue],
+                                          center: .center))
+                    .frame(width: 26, height: 26)
+                    .rotationEffect(.degrees(spin ? 360 : 0))
+                    .blur(radius: 2)
+                Circle().fill(Color.white.opacity(0.85))
+                    .frame(width: pulse ? 12 : 8, height: pulse ? 12 : 8)
+            }
+            Text(text).font(.system(size: 14, weight: .semibold)).foregroundColor(.black)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .background(Color(hex: "f7f5ef"))
+        .cornerRadius(99)
+        .overlay(
+            RoundedRectangle(cornerRadius: 99)
+                .stroke(AngularGradient(colors: [.blue, .purple, .pink, .orange, .blue],
+                                        center: .center), lineWidth: 1.6)
+                .rotationEffect(.degrees(spin ? 360 : 0))
+                .opacity(0.7)
+        )
+        .shadow(color: .purple.opacity(0.25), radius: 12, y: 4)
+        .onAppear {
+            withAnimation(.linear(duration: 2.4).repeatForever(autoreverses: false)) { spin = true }
+            withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }
+        }
+    }
+}
+
+// MARK: - Menú hamburguesa: listado de notas
+struct NotesMenuView: View {
+    var openCard: (String) -> Void
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    var body: some View {
+        NavigationStack {
+            List(store.cards) { card in
+                Button(action: { openCard(card.id) }) {
+                    HStack(spacing: 12) {
+                        CardIcon(card: card, size: 20)
+                        Text(card.title)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(Color(uiColor: .label))
+                        Spacer()
+                        Circle().fill(Palette.accent(card.color)).frame(width: 10, height: 10)
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+            .navigationTitle("Notas")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Cerrar") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Caja IA: Anotar / Buscar, como la captura de Adrian
 struct DockView: View {
+    @Binding var keyboardOpen: Bool
     var onSearch: (String) -> Void
     @EnvironmentObject var store: Store
     @EnvironmentObject var ai: AIController
@@ -363,6 +480,9 @@ struct DockView: View {
     @State private var text = ""
     @State private var photoItem: PhotosPickerItem? = nil
     @StateObject private var recorder = VoiceRecorder()
+    @FocusState private var focused: Bool
+
+    let boxWhite = Color(hex: "f7f5ef")
 
     var canSend: Bool {
         let t = mode == 0 ? ai.draftText : text
@@ -370,13 +490,30 @@ struct DockView: View {
             || (mode == 0 && (ai.attach != nil || ai.draftHasVideo))
     }
 
+    // Lista tipo WhatsApp: "- algo" + enter -> nueva línea con "• ".
+    // Enter en un punto vacío cierra la lista.
+    func listify(old: String, new: String) -> String {
+        guard new.count == old.count + 1 else { return new }
+        let o = Array(old), n = Array(new)
+        var i = 0
+        while i < o.count && o[i] == n[i] { i += 1 }
+        guard i < n.count, n[i] == "\n" else { return new }
+        let before = String(n[..<i])
+        let line = before.split(separator: "\n", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed == "-" || trimmed == "•" {
+            var out = Array(before.dropLast(line.count))
+            out += Array(n[(i + 1)...])
+            return String(out)
+        }
+        if line.hasPrefix("- ") || line.hasPrefix("• ") {
+            return String(n[...i]) + "• " + String(n[(i + 1)...])
+        }
+        return new
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            Picker("", selection: $mode) {
-                Label("Anotar", systemImage: "square.and.pencil").tag(0)
-                Label("Buscar", systemImage: "magnifyingglass").tag(1)
-            }
-            .pickerStyle(.segmented)
             if mode == 0 && ai.draftHasVideo {
                 HStack(spacing: 8) {
                     Image(systemName: "video.fill")
@@ -386,71 +523,111 @@ struct DockView: View {
                         Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
                     }
                 }
+                .foregroundColor(.black)
                 .padding(.horizontal, 14).padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .background(boxWhite)
                 .cornerRadius(16)
             }
-            if recorder.recording {
-                HStack(spacing: 12) {
-                    Button(action: { recorder.stop(send: false) }) {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 6) {
+                if recorder.recording {
+                    HStack(spacing: 3) {
+                        ForEach(recorder.levels.indices, id: \.self) { i in
+                            Capsule().fill(Color.black.opacity(0.75))
+                                .frame(width: 3.5, height: 6 + recorder.levels[i] * 34)
+                        }
                     }
-                    Circle().fill(Color.red).frame(width: 10, height: 10)
-                    Text("Grabando \(recorder.seconds / 60):\(String(format: "%02d", recorder.seconds % 60))")
-                        .font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                    Spacer()
-                    Button(action: { recorder.stop(send: true) }) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundColor(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Color.green).cornerRadius(22)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .animation(.easeOut(duration: 0.06), value: recorder.levels)
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        if (mode == 0 ? ai.draftText : text).isEmpty {
+                            Text(mode == 0 ? "Qué quieres anotar..?" : "Qué quieres buscar..?")
+                                .font(.system(size: 20))
+                                .foregroundColor(Color(hex: "8a8378"))
+                                .padding(.top, 8)
+                        }
+                        TextField("", text: mode == 0
+                            ? Binding(get: { ai.draftText },
+                                      set: { ai.draftText = listify(old: ai.draftText, new: $0) })
+                            : Binding(get: { text },
+                                      set: { text = listify(old: text, new: $0) }),
+                                  axis: .vertical)
+                            .font(.system(size: 20))
+                            .foregroundColor(.black)
+                            .tint(.black)
+                            .lineLimit(1...6)
+                            .focused($focused)
                     }
+                    .frame(minHeight: 52, alignment: .topLeading)
                 }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 54)
-                .background(Color(uiColor: .secondarySystemGroupedBackground))
-                .cornerRadius(24)
-                .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(uiColor: .separator), lineWidth: 1))
-            } else {
-                HStack(alignment: .bottom, spacing: 8) {
-                    HStack(alignment: .bottom, spacing: 2) {
+                HStack(spacing: 14) {
+                    if recorder.recording {
+                        Button(action: { recorder.stop(send: false) }) {
+                            Image(systemName: "xmark").font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.black).frame(width: 44, height: 44)
+                        }
+                        Text("\(recorder.seconds / 60):\(String(format: "%02d", recorder.seconds % 60))")
+                            .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                            .foregroundColor(.black)
+                        Spacer()
+                        Button(action: { recorder.stop(send: true) }) {
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(.white)
+                                .frame(width: 56, height: 56)
+                                .background(Color.black).cornerRadius(28)
+                        }
+                    } else {
                         if mode == 0 { photoButton }
-                        TextField(mode == 0 ? "Escribe o dicta…" : "Busca con IA…",
-                                  text: mode == 0 ? $ai.draftText : $text, axis: .vertical)
-                            .font(.system(size: 16))
-                            .lineLimit(1...5)
-                            .padding(.horizontal, 8).padding(.vertical, 14)
+                        Menu {
+                            Button { mode = 0 } label: { Label("Anotar", systemImage: "square.and.pencil") }
+                            Button { mode = 1 } label: { Label("Buscar", systemImage: "magnifyingglass") }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(mode == 0 ? "Anotar" : "Buscar")
+                                    .font(.system(size: 17, weight: .bold))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 13, weight: .bold))
+                            }
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 18)
+                            .frame(height: 48)
+                            .background(Color(hex: "e9e6de"))
+                            .cornerRadius(24)
+                        }
+                        Spacer()
                         if canSend {
                             Button(action: send) {
                                 Image(systemName: "arrow.up")
-                                    .font(.system(size: 16, weight: .bold))
-                                    .foregroundColor(Color(uiColor: .systemBackground))
-                                    .frame(width: 40, height: 40)
-                                    .background(Color(uiColor: .label)).cornerRadius(20)
+                                    .font(.system(size: 20, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 62, height: 62)
+                                    .background(Color.black).cornerRadius(31)
                             }
-                            .padding(.bottom, 6).padding(.trailing, 4)
-                        }
-                    }
-                    .frame(minHeight: 52)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground))
-                    .cornerRadius(24)
-                    .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(uiColor: .separator), lineWidth: 1))
-                    if mode == 0 {
-                        Button(action: startRecording) {
-                            Image(systemName: "mic.fill")
-                                .font(.system(size: 20))
-                                .foregroundColor(Color(uiColor: .systemBackground))
-                                .frame(width: 52, height: 52)
-                                .background(Color(uiColor: .label)).cornerRadius(26)
+                        } else if mode == 0 {
+                            Button(action: startRecording) {
+                                Image(systemName: "mic.fill")
+                                    .font(.system(size: 24))
+                                    .foregroundColor(.white)
+                                    .frame(width: 62, height: 62)
+                                    .background(Color.black).cornerRadius(31)
+                            }
                         }
                     }
                 }
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+            .background(boxWhite)
+            .cornerRadius(34)
+            .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
         }
-        .padding(.horizontal, 14)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
         .animation(.easeOut(duration: 0.2), value: mode)
+        .animation(.easeOut(duration: 0.2), value: recorder.recording)
+        .onChange(of: focused) { keyboardOpen = $0 }
         .onAppear {
             recorder.onFinish = { b64 in
                 if let b64 { ai.submit(text: "", audio: ("audio/wav", b64)) }
@@ -464,17 +641,15 @@ struct DockView: View {
             if let img = ai.attach {
                 Button(action: { ai.clearAttach() }) {
                     Image(uiImage: img).resizable().scaledToFill()
-                        .frame(width: 40, height: 40).clipped().cornerRadius(20)
+                        .frame(width: 44, height: 44).clipped().cornerRadius(22)
                 }
-                .padding(.bottom, 6).padding(.leading, 6)
             } else {
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundColor(Color(uiColor: .secondaryLabel))
-                        .frame(width: 40, height: 40)
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 24, weight: .medium))
+                        .foregroundColor(Color(hex: "55504a"))
+                        .frame(width: 44, height: 48)
                 }
-                .padding(.bottom, 6).padding(.leading, 6)
                 .onChange(of: photoItem) { item in
                     guard let item else { return }
                     Task {
@@ -493,7 +668,6 @@ struct DockView: View {
             text = ""
             if !t.isEmpty { onSearch(t) }
         } else {
-            // El borrador se limpia solo si la IA lo coloca bien.
             ai.submit(text: ai.draftText)
         }
     }
@@ -712,15 +886,74 @@ struct EditSheet: View {
 }
 
 // MARK: - Ajustes
+struct ExportFile: FileDocument {
+    static var readableContentTypes: [UTType] { [.json] }
+    var data: Data
+    init(data: Data) { self.data = data }
+    init(configuration: ReadConfiguration) throws {
+        data = configuration.file.regularFileContents ?? Data()
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
+
+// Interruptor sol/luna como el del Mapa (.tswitch 60x36)
+struct SunMoonSwitch: View {
+    @Binding var dark: Bool
+    var body: some View {
+        Button(action: {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { dark.toggle() }
+        }) {
+            ZStack(alignment: dark ? .trailing : .leading) {
+                Capsule()
+                    .fill(dark ? Color(hex: "2b2118") : Color(hex: "e9e6de"))
+                    .frame(width: 60, height: 36)
+                Image(systemName: dark ? "moon.fill" : "sun.max.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(dark ? Color(hex: "f7f5ef") : Color(hex: "8a6d1f"))
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(dark ? Color(hex: "4a3826") : Color.white))
+                    .padding(3)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(dark ? "Modo oscuro" : "Modo claro")
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
+    @Environment(\.colorScheme) var scheme
+    @AppStorage("appearance") private var appearance = "system"
     @State private var key = ""
     @State private var msg = ""
+    @State private var exporting = false
+    @State private var importing = false
+
+    var isDark: Bool {
+        appearance == "dark" || (appearance == "system" && scheme == .dark)
+    }
+
+    func sectionHeader(_ title: String, _ icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(Color(uiColor: .secondaryLabel))
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack {
+                        Text(isDark ? "Oscuro" : "Claro")
+                        Spacer()
+                        SunMoonSwitch(dark: Binding(
+                            get: { isDark },
+                            set: { appearance = $0 ? "dark" : "light" }))
+                    }
+                } header: { sectionHeader("Apariencia", "circle.lefthalf.filled") }
                 Section {
                     SecureField("Clave de Gemini", text: $key)
                         .autocapitalization(.none)
@@ -728,13 +961,23 @@ struct SettingsView: View {
                     Button("Guardar y probar") { testKey() }
                     if !msg.isEmpty { Text(msg).font(.system(size: 14)).foregroundColor(.secondary) }
                 } header: {
-                    Text("IA (Gemini)")
+                    sectionHeader("IA (Gemini)", "sparkles")
                 } footer: {
                     Text("Tu clave se guarda solo en el llavero de este iPhone. Sin clave, la app funciona a mano y la IA avisa.")
                 }
-                Section("Datos") {
+                Section {
                     Text("\(store.cards.count) notas, guardadas solo en este iPhone.")
                         .foregroundColor(.secondary)
+                    Button { exporting = true } label: {
+                        Label("Exportar notas", systemImage: "square.and.arrow.up")
+                    }
+                    Button { importing = true } label: {
+                        Label("Importar notas", systemImage: "square.and.arrow.down")
+                    }
+                } header: {
+                    sectionHeader("Datos", "externaldrive.fill")
+                } footer: {
+                    Text("Archivo JSON con notas, fotos y vídeos dentro. Al importar se sustituyen las notas actuales, con opción de deshacer.")
                 }
             }
             .navigationTitle("Ajustes")
@@ -745,6 +988,23 @@ struct SettingsView: View {
                 }
             }
             .onAppear { key = Keychain.geminiKey() }
+            .fileExporter(isPresented: $exporting,
+                          document: ExportFile(data: store.exportData() ?? Data()),
+                          contentType: .json,
+                          defaultFilename: "notas-copia.json") { result in
+                if case .success = result { store.showToast("Copia exportada") }
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+                if case .success(let url) = result {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    if let data = try? Data(contentsOf: url), store.importData(data) {
+                        dismiss()
+                    } else {
+                        msg = "Ese archivo no es una copia válida"
+                    }
+                }
+            }
         }
     }
     func testKey() {
