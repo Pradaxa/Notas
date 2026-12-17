@@ -1,5 +1,11 @@
 # Notas
 
-App de tareas y notas con IA para iPhone. Los datos se quedan en el teléfono. La clave de Gemini es la del propio usuario y se guarda solo en el dispositivo.
+Notas inteligentes para iPhone, hechas desde cero: widgets editables 1x1, 2x1 y 1x2,
+color e icono por nota puestos por la IA y editables, caja Anotar/Buscar con texto y voz,
+fotos, enlaces y vídeos. Estética plana nativa de Apple, sin liquid glass.
 
-Se compila con GitHub Actions y se instala con AltStore. Sin firma de Apple de pago.
+La IA es Gemini con la clave del propio usuario, guardada solo en el llavero del iPhone
+(Ajustes dentro de la app). Sin clave, la app funciona a mano.
+
+Datos solo en el teléfono. Se compila sin firmar con GitHub Actions o Codemagic
+(`codemagic.yaml`, disparo manual) y se instala con LiveContainer o AltStore.
