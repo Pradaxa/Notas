@@ -1,26 +1,24 @@
 import SwiftUI
-import LocalAuthentication
+import PhotosUI
 
-enum Bio {
-    static func unlock(reason: String = "Desbloquea la nota", _ done: @escaping (Bool) -> Void) {
-        let ctx = LAContext()
-        var err: NSError?
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
-            done(true)
-            return
-        }
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
-            DispatchQueue.main.async { done(ok) }
-        }
+struct CardIcon: View {
+    let card: Card
+    var size: CGFloat = 26
+    var body: some View {
+        Image(systemName: Palette.icons.contains(card.icon) ? card.icon : "note.text")
+            .font(.system(size: size * 0.72, weight: .semibold))
+            .foregroundColor(Palette.accent(card.color))
+            .frame(width: size + 12, height: size + 12)
+            .background(Palette.accent(card.color).opacity(0.16))
+            .cornerRadius((size + 12) / 3)
     }
 }
 
+// Colocación densa en rejilla de 2 columnas: 1x1, 2x1, 1x2.
 struct GridMetrics {
     let maxW: CGFloat
     let gap: CGFloat = 12
     var cw: CGFloat { (maxW - 32 - gap) / 2 }
-    var u: CGFloat { (cw - gap) / 2 }
-
     func size(for shape: String) -> CGSize {
         switch shape {
         case "wide": return CGSize(width: 2 * cw + gap, height: cw)
@@ -28,22 +26,20 @@ struct GridMetrics {
         default: return CGSize(width: cw, height: cw)
         }
     }
-
-    /// Colocación densa: cada tarjeta en el primer hueco libre, de arriba abajo.
     func place(_ cards: [Card]) -> (origins: [String: CGPoint], height: CGFloat) {
         var occ = Set<Int>()
         var origins: [String: CGPoint] = [:]
         var maxRow = 0
         for card in cards {
-            let (rows, cols): (Int, Int) = card.size == "wide" ? (2, 2) : card.size == "tall" ? (4, 1) : (2, 1)
+            let (rows, cols): (Int, Int) = card.size == "wide" ? (1, 2) : card.size == "tall" ? (2, 1) : (1, 1)
             var r = 0
             outer: while true {
                 for c in 0...(2 - cols) {
                     var ok = true
-                    for rr in r..<(r + rows) { for cc in c..<(c + cols) { if occ.contains(rr * 2 + cc) { ok = false } } }
+                    for rr in r..<(r + rows) { for cc in c..<(c + cols) where occ.contains(rr * 2 + cc) { ok = false } }
                     if ok {
                         for rr in r..<(r + rows) { for cc in c..<(c + cols) { occ.insert(rr * 2 + cc) } }
-                        origins[card.id] = CGPoint(x: 16 + CGFloat(c) * (cw + gap), y: 6 + CGFloat(r) * (u + gap))
+                        origins[card.id] = CGPoint(x: 16 + CGFloat(c) * (cw + gap), y: 6 + CGFloat(r) * (cw + gap))
                         maxRow = max(maxRow, r + rows)
                         break outer
                     }
@@ -52,40 +48,23 @@ struct GridMetrics {
                 if r > 500 { break }
             }
         }
-        let h = 6 + CGFloat(maxRow) * u + CGFloat(max(maxRow - 1, 0)) * gap + 110
-        return (origins, h)
+        return (origins, 6 + CGFloat(maxRow) * cw + CGFloat(max(maxRow - 1, 0)) * gap + 130)
     }
 }
 
 struct HomeView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var ai: AIController
-    @EnvironmentObject var settings: AppSettings
-    @Environment(\.colorScheme) var systemScheme
+    @Environment(\.colorScheme) var scheme
+    var dark: Bool { scheme == .dark }
 
     @State private var editing = false
-    @State private var openCardId: String? = nil
-    @State private var sheetCardId: String? = nil
-    @State private var searchOpen = false
-    @State private var searchQuery = ""
+    @State private var openId: String? = nil
+    @State private var editId: String? = nil
+    @State private var searchQuery: String? = nil
     @State private var settingsOpen = false
-    @State private var viewerImg: String? = nil
-    @Namespace private var ns
-
-    @State private var drawerP: CGFloat = 0
-    @State private var splash = true
-
     @State private var draggingId: String? = nil
     @State private var dragPoint: CGPoint = .zero
-    @State private var dragBefore: Data? = nil
-
-    @State private var gripId: String? = nil
-    @State private var gripSize: CGSize = .zero
-    @State private var gripBefore: Data? = nil
-    @State private var gripMoved = false
-
-    var dark: Bool { settings.effectiveDark(system: systemScheme) }
-    var busyUI: Bool { openCardId != nil || searchOpen || settingsOpen || sheetCardId != nil || viewerImg != nil }
 
     var body: some View {
         GeometryReader { geo in
@@ -93,20 +72,16 @@ struct HomeView: View {
             let m = GridMetrics(maxW: maxW)
             let placed = m.place(store.cards)
             ZStack(alignment: .top) {
-                Theme.background(dark).ignoresSafeArea()
-
+                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
                 VStack(spacing: 0) {
                     topBar
                     ScrollView {
                         ZStack(alignment: .topLeading) {
-                            Color.clear
-                                .frame(width: maxW, height: placed.height)
+                            Color.clear.frame(width: maxW, height: placed.height)
                                 .contentShape(Rectangle())
-                                .onTapGesture {
-                                    if editing { withAnimation(Anim.spring) { editing = false } }
-                                }
+                                .onTapGesture { if editing { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } } }
                             ForEach(store.cards) { card in
-                                cellView(card, m: m, origins: placed.origins)
+                                cell(card, m: m, origins: placed.origins)
                             }
                         }
                         .coordinateSpace(name: "grid")
@@ -115,328 +90,149 @@ struct HomeView: View {
                     }
                     .scrollDisabled(editing)
                 }
-
                 VStack {
                     Spacer()
-                    if ai.pillOn { ThinkingPill() }
-                    DockView(dark: dark) { q in searchQuery = q; withAnimation(Anim.easeShort) { searchOpen = true } }
+                    if ai.busy {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(ai.pillText.isEmpty ? "Pensando…" : ai.pillText)
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground))
+                        .cornerRadius(99)
+                        .overlay(RoundedRectangle(cornerRadius: 99).stroke(Color(uiColor: .separator), lineWidth: 1))
+                        .padding(.bottom, 8)
+                    }
+                    DockView { q in searchQuery = q }
                 }
-                .zIndex(5)
-
-                if let oid = openCardId, store.card(oid) != nil {
-                    DetailView(cardId: oid, ns: ns, dark: dark,
-                               onClose: { withAnimation(Anim.ease) { openCardId = nil } },
-                               onEdit: { id in sheetCardId = id },
-                               onViewImage: { img in viewerImg = img })
-                    .zIndex(10)
-                }
-
-                DrawerView(p: $drawerP, dark: dark, openCard: { id in openCard(id) })
-                    .zIndex(20)
-
-                if searchOpen {
-                    SearchPane(dark: dark, initialQuery: searchQuery, close: { withAnimation(Anim.easeShort) { searchOpen = false } },
-                               openCard: { id in openCard(id) })
-                    .zIndex(30)
-                }
-                if settingsOpen {
-                    SettingsPane(dark: dark, close: { withAnimation(Anim.easeShort) { settingsOpen = false } })
-                        .zIndex(30)
-                }
-                if let sid = sheetCardId, store.card(sid) != nil {
-                    EditSheet(cardId: sid, dark: dark,
-                              close: { withAnimation(Anim.easeShort) { sheetCardId = nil } },
-                              onDelete: { id in
-                                  withAnimation(Anim.easeShort) { sheetCardId = nil }
-                                  if openCardId == id {
-                                      withAnimation(Anim.ease) { openCardId = nil }
-                                      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { store.deleteCard(id: id) }
-                                  } else {
-                                      store.deleteCard(id: id)
-                                  }
-                              })
-                    .zIndex(40)
-                }
-                if let img = viewerImg {
-                    ImageViewer(imgId: img, dark: dark) { withAnimation(Anim.easeShort) { viewerImg = nil } }
-                        .zIndex(50)
-                }
-
-                if let t = store.toast {
-                    ToastView(msg: t, dark: dark)
-                        .zIndex(60)
-                }
-
-                if splash {
-                    ZStack {
-                        Theme.background(dark).ignoresSafeArea()
-                        HStack(spacing: 14) {
-                            Image("LaunchIcon")
-                                .resizable()
-                                .frame(width: 54, height: 54)
-                                .cornerRadius(13)
-                            Text("Notas")
-                                .font(AppFont.jostTitle(44))
-                                .foregroundColor(Theme.fg(dark))
+                if let toast = store.toast {
+                    HStack(spacing: 14) {
+                        Text(toast).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        if store.canUndo {
+                            Button("Deshacer") { store.runUndo() }
+                                .font(.system(size: 14, weight: .bold))
                         }
                     }
-                    .zIndex(100)
-                    .transition(.opacity)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                            withAnimation(.easeOut(duration: 0.4)) { splash = false }
-                        }
-                    }
+                    .foregroundColor(Color(uiColor: .systemBackground))
+                    .padding(.horizontal, 18).padding(.vertical, 11)
+                    .background(Color(uiColor: .label))
+                    .cornerRadius(99)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 150)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .simultaneousGesture(drawerEdgeDrag)
         }
+        .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id })) { s in
+            DetailView(cardId: s.id)
+        }
+        .sheet(item: Binding(get: { editId.map { SheetId(id: $0) } }, set: { editId = $0?.id })) { s in
+            EditSheet(cardId: s.id)
+        }
+        .sheet(item: Binding(get: { searchQuery.map { SheetId(id: $0) } }, set: { searchQuery = $0?.id })) { s in
+            SearchView(initialQuery: s.id) { id in
+                searchQuery = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
+            }
+        }
+        .sheet(isPresented: $settingsOpen) { SettingsView() }
     }
-
-    // MARK: - Barra superior
 
     var topBar: some View {
-        HStack(spacing: 10) {
-            Button(action: { withAnimation(Anim.easeShort) { drawerP = 1 } }) {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(Theme.fg(dark))
-                    .frame(width: 40, height: 40)
-            }
+        HStack(spacing: 8) {
             Text("Notas")
-                .font(AppFont.jostTitle(36))
-                .foregroundColor(Theme.fg(dark))
+                .font(.system(size: 34, weight: .bold))
                 .frame(maxWidth: .infinity, alignment: .leading)
             if editing {
-                Button("Listo") { withAnimation(Anim.spring) { editing = false } }
-                    .font(AppFont.body(16, weight: .bold))
-                    .foregroundColor(Theme.fg(dark))
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(Theme.glass(dark))
-                    .cornerRadius(99)
-                    .transition(.scale.combined(with: .opacity))
+                Button("Listo") { withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { editing = false } }
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(minHeight: 44)
             } else {
-                Button(action: { withAnimation(Anim.easeShort) { searchOpen = true } }) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(Theme.fg(dark))
-                        .frame(width: 40, height: 40)
+                Button(action: { _ = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list") }) {
+                    Image(systemName: "plus").font(.system(size: 19, weight: .semibold))
+                        .frame(width: 44, height: 44)
                 }
-                Button(action: { withAnimation(Anim.easeShort) { settingsOpen = true } }) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundColor(Theme.fg(dark))
-                        .frame(width: 40, height: 40)
+                Button(action: { settingsOpen = true }) {
+                    Image(systemName: "gearshape").font(.system(size: 19, weight: .semibold))
+                        .frame(width: 44, height: 44)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .frame(height: 52)
+        .foregroundColor(Color(uiColor: .label))
+        .padding(.horizontal, 16)
+        .frame(height: 54)
     }
 
-    // MARK: - Gesto del cajón (borde izquierdo)
-
-    var drawerEdgeDrag: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { v in
-                guard !busyUI else { return }
-                guard v.startLocation.x < 24, v.translation.width > 0,
-                      abs(v.translation.width) > abs(v.translation.height) * 1.2 else { return }
-                let w = min(UIScreen.main.bounds.width * 0.82, 330)
-                drawerP = max(0, min(1, v.translation.width / w))
-            }
-            .onEnded { _ in
-                withAnimation(Anim.easeShort) { drawerP = drawerP > 0.35 ? 1 : 0 }
-            }
-    }
-
-    // MARK: - Tarjeta
-
-    func cellView(_ card: Card, m: GridMetrics, origins: [String: CGPoint]) -> some View {
+    func cell(_ card: Card, m: GridMetrics, origins: [String: CGPoint]) -> some View {
         let origin = origins[card.id] ?? .zero
-        let placedSize = m.size(for: card.size)
-        let isGrip = gripId == card.id
-        let size = isGrip ? gripSize : placedSize
-        let isDragging = draggingId == card.id
-        let isOpen = openCardId == card.id
-        let (bg, accent) = Theme.cardColors(card.color, dark: dark)
-
+        let size = m.size(for: card.size)
+        let dragging = draggingId == card.id
         return CardCell(card: card, dark: dark, editing: editing,
-                        unlocked: store.unlockedIds.contains(card.id),
-                        bg: bg, accent: accent, ns: ns, image: previewImage(card),
                         onDelete: { store.deleteCard(id: card.id) },
-                        grip: gripView(card, m: m))
-        .frame(width: size.width, height: size.height)
-        .contentShape(Rectangle())
-        .scaleEffect(isDragging ? 1.06 : 1)
-        .shadow(color: isDragging ? Color.black.opacity(0.25) : .clear, radius: 20, y: 12)
-        .position(x: isDragging ? dragPoint.x : origin.x + size.width / 2,
-                  y: isDragging ? dragPoint.y : origin.y + size.height / 2)
-        .zIndex(isDragging ? 20 : 0)
-        .opacity(isOpen ? 0 : 1)
-        .modifier(Wiggle(active: editing && !isDragging))
-        .transition(.scale(scale: 0.6).combined(with: .opacity))
-        .gesture(reorderDrag(card), isEnabled: editing)
-        .onTapGesture {
-            if editing {
-                sheetCardId = card.id
-            } else {
-                openCard(card.id)
+                        onCycleSize: {
+                            let seq = ["sq", "wide", "tall"]
+                            let next = seq[((seq.firstIndex(of: card.size) ?? 0) + 1) % 3]
+                            store.updateCard(id: card.id, size: next)
+                        })
+            .frame(width: size.width, height: size.height)
+            .scaleEffect(dragging ? 1.05 : 1)
+            .shadow(color: dragging ? .black.opacity(0.25) : .clear, radius: 18, y: 10)
+            .position(x: dragging ? dragPoint.x : origin.x + size.width / 2,
+                      y: dragging ? dragPoint.y : origin.y + size.height / 2)
+            .zIndex(dragging ? 20 : 0)
+            .modifier(Wiggle(active: editing && !dragging))
+            .gesture(reorderDrag(card), isEnabled: editing)
+            .onTapGesture {
+                if editing { editId = card.id } else { openId = card.id }
             }
-        }
-        .onLongPressGesture(minimumDuration: 0.45) {
-            if !editing {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                withAnimation(Anim.spring) { editing = true }
+            .onLongPressGesture(minimumDuration: 0.45) {
+                if !editing {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { editing = true }
+                }
             }
-        }
     }
-
-    func previewImage(_ card: Card) -> UIImage? {
-        guard card.isNote, let b = card.blocks.first(where: { $0.type == "image" }), let img = b.img else { return nil }
-        return store.image(img)
-    }
-
-    // MARK: - Reordenar
 
     func reorderDrag(_ card: Card) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named("grid"))
             .onChanged { v in
                 if draggingId == nil {
                     draggingId = card.id
-                    dragBefore = store.snapshot()
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 }
                 guard draggingId == card.id else { return }
                 dragPoint = v.location
-                // objetivo bajo el dedo
                 let m = GridMetrics(maxW: min(UIScreen.main.bounds.width, 560))
                 let placed = m.place(store.cards)
                 for other in store.cards where other.id != card.id {
-                    if let o = placed.origins[other.id] {
-                        let s = m.size(for: other.size)
-                        let f = CGRect(origin: o, size: s)
-                        if f.contains(v.location), let from = store.cards.firstIndex(where: { $0.id == card.id }),
-                           let to = store.cards.firstIndex(where: { $0.id == other.id }), from != to {
-                            store.moveCard(from: from, to: to)
-                            break
-                        }
+                    if let o = placed.origins[other.id],
+                       CGRect(origin: o, size: m.size(for: other.size)).contains(v.location),
+                       let from = store.cards.firstIndex(where: { $0.id == card.id }),
+                       let to = store.cards.firstIndex(where: { $0.id == other.id }), from != to {
+                        store.moveCard(from: from, to: to)
+                        break
                     }
                 }
             }
             .onEnded { _ in
-                let changed = store.snapshot() != dragBefore
-                withAnimation(Anim.spring) {
-                    draggingId = nil
-                }
-                if changed {
-                    let before = dragBefore
-                    store.showToast("Tarjeta movida") { [weak store] in store?.restore(before) }
-                }
-                dragBefore = nil
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { draggingId = nil }
             }
-    }
-
-    // MARK: - Asa de tamaño
-
-    func gripView(_ card: Card, m: GridMetrics) -> some View {
-        Circle()
-            .fill(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.10))
-            .frame(width: 30, height: 30)
-            .overlay(
-                Image(systemName: "arrow.down.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(dark ? .white.opacity(0.8) : .black.opacity(0.5))
-            )
-            .contentShape(Circle())
-            .opacity(editing && draggingId == nil ? 1 : 0)
-            .scaleEffect(editing && draggingId == nil ? 1 : 0.4)
-            .allowsHitTesting(editing && draggingId == nil)
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named("grid"))
-                    .onChanged { v in
-                        guard editing else { return }
-                        if gripId == nil {
-                            gripId = card.id
-                            gripSize = m.size(for: card.size)
-                            gripBefore = store.snapshot()
-                            gripMoved = false
-                        }
-                        guard gripId == card.id else { return }
-                        if !gripMoved, abs(v.translation.width) + abs(v.translation.height) > 8 { gripMoved = true }
-                        guard gripMoved else { return }
-                        let base = m.size(for: card.size)
-                        let wmax = 2 * m.cw + m.gap
-                        let hs = m.cw
-                        let ht = 2 * m.cw + m.gap
-                        let w = max(m.cw * 0.9, min(wmax, base.width + v.translation.width))
-                        let h = max(hs * 0.9, min(ht, base.height + v.translation.height))
-                        gripSize = CGSize(width: w, height: h)
-                        let wantW = w > m.cw + (m.cw + m.gap) * 0.5
-                        let wantH = h > hs + (ht - hs) * 0.5
-                        var shape = "sq"
-                        if wantW && wantH {
-                            shape = (w - m.cw) / (m.cw + m.gap) >= (h - hs) / (ht - hs) ? "wide" : "tall"
-                        } else if wantW { shape = "wide" } else if wantH { shape = "tall" }
-                        if shape != card.size {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            store.updateCard(id: card.id, size: shape)
-                            gripSize = m.size(for: shape)
-                        }
-                    }
-                    .onEnded { _ in
-                        guard gripId == card.id else { return }
-                        let moved = gripMoved
-                        let before = gripBefore
-                        if !moved {
-                            let seq = ["sq", "wide", "tall"]
-                            let next = seq[((seq.firstIndex(of: card.size) ?? 0) + 1) % 3]
-                            store.updateCard(id: card.id, size: next)
-                        }
-                        withAnimation(Anim.easeShort) {
-                            gripId = nil
-                            gripSize = .zero
-                            gripMoved = false
-                            gripBefore = nil
-                        }
-                        if store.snapshot() != before {
-                            store.showToast("Forma cambiada") { [weak store] in store?.restore(before) }
-                        }
-                    }
-            )
-    }
-
-    // MARK: - Abrir
-
-    func openCard(_ id: String) {
-        guard let c = store.card(id) else { return }
-        if c.locked && !store.unlockedIds.contains(id) {
-            Bio.unlock { ok in
-                if ok {
-                    store.unlockedIds.insert(id)
-                    withAnimation(Anim.ease) { openCardId = id }
-                }
-            }
-        } else {
-            withAnimation(Anim.ease) { openCardId = id }
-        }
     }
 }
 
-// MARK: - Wiggle
+struct SheetId: Identifiable { let id: String }
 
 struct Wiggle: ViewModifier {
     let active: Bool
     @State private var phase = false
     func body(content: Content) -> some View {
         content
-            .rotationEffect(.degrees(active ? (phase ? 1.3 : -1.3) : 0))
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: active)
+            .rotationEffect(.degrees(active ? (phase ? 1.2 : -1.2) : 0))
             .onChange(of: active) { a in
                 if a {
-                    withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true).delay(Double.random(in: 0..<0.28))) {
-                        phase = true
-                    }
+                    withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true)
+                        .delay(Double.random(in: 0..<0.25))) { phase = true }
                 } else {
                     withAnimation(.default) { phase = false }
                 }
@@ -444,204 +240,512 @@ struct Wiggle: ViewModifier {
     }
 }
 
-// MARK: - Icono de nota (SF Symbol de la IA o emoji antiguo)
-struct CardIcon: View {
-    let card: Card
-    let accent: Color
-    var size: CGFloat = 26
-    var body: some View {
-        if let icon = card.icon, Palette.icons.contains(icon) {
-            Image(systemName: icon)
-                .font(.system(size: size * 0.72, weight: .semibold))
-                .foregroundColor(accent)
-                .frame(width: size + 10, height: size + 10)
-                .background(accent.opacity(0.16))
-                .cornerRadius((size + 10) / 3)
-        } else {
-            Text(card.emoji).font(.system(size: size))
-        }
-    }
-}
-
-// MARK: - Celda de tarjeta
-
-struct CardCell< Grip: View>: View {
+struct CardCell: View {
     let card: Card
     let dark: Bool
     let editing: Bool
-    let unlocked: Bool
-    let bg: Color
-    let accent: Color
-    let ns: Namespace.ID
-    let image: UIImage?
     let onDelete: () -> Void
-    let grip: Grip
-
-    var lockedHidden: Bool { card.locked && !unlocked }
+    let onCycleSize: () -> Void
+    @EnvironmentObject var store: Store
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(bg)
-                .matchedGeometryEffect(id: card.id, in: ns)
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Theme.line(dark), lineWidth: 1))
-
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(Palette.bg(card.color, dark: dark))
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    CardIcon(card: card, accent: accent)
+                    CardIcon(card: card)
                     Spacer()
-                    if lockedHidden {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(Theme.cardText(dark).opacity(0.6))
-                            .padding(.horizontal, 9).padding(.vertical, 4)
-                            .background(dark ? Color.white.opacity(0.12) : Color.white.opacity(0.55))
-                            .cornerRadius(99)
-                    } else {
-                        Text("\(card.isNote ? card.blocks.count : card.openCount)")
-                            .font(AppFont.jost(12))
-                            .foregroundColor(dark ? Color(hex: "e8ded0") : Color(hex: "4a4036"))
-                            .padding(.horizontal, 9).padding(.vertical, 3)
-                            .background(dark ? Color.white.opacity(0.12) : Color.white.opacity(0.55))
-                            .cornerRadius(99)
-                            .opacity(editing ? 0 : 1)
-                            .scaleEffect(editing ? 0.6 : 1)
-                    }
+                    Text("\(card.isNote ? card.blocks.count : card.openCount)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Color(uiColor: .secondaryLabel))
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .background(Color(uiColor: .systemBackground).opacity(0.55))
+                        .cornerRadius(99)
+                        .opacity(editing ? 0 : 1)
                 }
                 Text(card.title)
-                    .font(AppFont.jostTitle(20))
-                    .foregroundColor(Theme.cardText(dark))
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundColor(Color(uiColor: .label))
                     .lineLimit(1)
-                    .padding(.top, 8)
-                    .padding(.bottom, 6)
-
-                if lockedHidden {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 22))
-                            .foregroundColor(Theme.cardText(dark).opacity(0.45))
-                        Spacer()
-                    }
-                    Spacer()
-                } else {
-                    preview
-                            ], startPoint: .top, endPoint: .bottom)
-                        )
-                }
+                    .padding(.top, 8).padding(.bottom, 6)
+                preview
+                Spacer(minLength: 0)
             }
-            .padding(16)
-
-            grip
+            .padding(14)
+            if editing {
+                Button(action: onCycleSize) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Color(uiColor: .label))
+                        .frame(width: 34, height: 34)
+                        .background(Color(uiColor: .systemBackground).opacity(0.75))
+                        .cornerRadius(17)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(10)
+                .padding(8)
+            }
         }
         .overlay(alignment: .topTrailing) {
             if editing {
                 Button(action: onDelete) {
-                    Text("✕")
-                        .font(.system(size: 13, weight: .bold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white)
                         .frame(width: 26, height: 26)
                         .background(Color.black.opacity(0.55))
                         .cornerRadius(13)
                 }
                 .padding(8)
-                .transition(.scale.combined(with: .opacity))
             }
         }
+        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
-    @ViewBuilder
-    var preview: some View {
+    @ViewBuilder var preview: some View {
         if card.isNote {
-            notePreview
+            let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }
+                .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            let links = card.blocks.filter { $0.type == "link" }
+            let videos = card.blocks.filter { $0.type == "video" }
+            let image = card.blocks.first { $0.type == "image" }?.file.flatMap { store.image($0) }
+            VStack(alignment: .leading, spacing: 3) {
+                if !text.isEmpty {
+                    Text(text).font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
+                        .lineLimit(image != nil ? 2 : 5)
+                }
+                if let first = links.first, let url = first.url {
+                    Label(Txt.domain(url) + (links.count > 1 ? " +\(links.count - 1)" : ""), systemImage: "link")
+                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(1)
+                }
+                if !videos.isEmpty {
+                    Label("Vídeo\(videos.count > 1 ? " ×\(videos.count)" : "")", systemImage: "play.rectangle.fill")
+                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
+                }
+                if text.isEmpty && links.isEmpty && videos.isEmpty && image == nil {
+                    Text("Vacía").font(.system(size: 13)).foregroundColor(Color(uiColor: .tertiaryLabel))
+                }
+                if let image {
+                    Spacer(minLength: 4)
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity).frame(height: 80)
+                        .clipped().cornerRadius(14)
+                }
+            }
         } else {
-            listPreview
-        }
-    }
-
-    var notePreview: some View {
-        let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-        let links = card.blocks.filter { $0.type == "link" }
-        let videos = card.blocks.filter { $0.type == "video" }
-        return VStack(alignment: .leading, spacing: 3) {
-            if !text.isEmpty {
-                Text(String(text.prefix(900)))
-                    .font(AppFont.jost(13))
-                    .lineSpacing(3)
-                    .foregroundColor(dark ? Color.white.opacity(0.7) : Color(red: 40/255, green: 30/255, blue: 20/255).opacity(0.75))
-                    .lineLimit(image != nil ? 2 : nil)
-                    .multilineTextAlignment(.leading)
-            }
-            if let first = links.first, let url = first.url {
-                Text("🔗 \(Txt.domain(url))\(links.count > 1 ? " +\(links.count - 1)" : "")")
-                    .font(AppFont.jost(13))
-                    .foregroundColor(dark ? Color.white.opacity(0.7) : Color(red: 40/255, green: 30/255, blue: 20/255).opacity(0.75))
-                    .lineLimit(1)
-            }
-            if !videos.isEmpty {
-                Text("🎬 Vídeo\(videos.count > 1 ? " ×\(videos.count)" : "")")
-                    .font(AppFont.jost(13))
-                    .foregroundColor(Theme.mut(dark))
-                    .lineLimit(1)
-            }
-            if text.isEmpty && links.isEmpty && videos.isEmpty && image == nil {
-                Text("Vacía")
-                    .font(AppFont.jost(13))
-                    .opacity(0.5)
-            }
-            if let img = image {
-                Spacer(minLength: 4)
-                Image(uiImage: img)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 90)
-                    .clipped()
-                    .cornerRadius(16)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    var listPreview: some View {
-        let open = card.items.filter { !$0.done }
-        return VStack(alignment: .leading, spacing: 3) {
-            if open.isEmpty {
-                Text(card.items.isEmpty ? "Vacía" : "Todo hecho ✓")
-                    .font(AppFont.jost(13))
-                    .opacity(0.5)
-            } else {
-                ForEach(open.prefix(40)) { i in
-                    HStack(spacing: 6) {
-                        Circle()
-                            .stroke(Theme.cardText(dark).opacity(0.55), lineWidth: 1.6)
-                            .frame(width: 10, height: 10)
-                        Text(i.text)
-                            .font(AppFont.jost(13))
-                            .lineLimit(1)
-                            .foregroundColor(dark ? Color.white.opacity(0.7) : Color(red: 40/255, green: 30/255, blue: 20/255).opacity(0.75))
-                        Spacer(minLength: 0)
-                    }
-                    ForEach(i.sub.prefix(40)) { s in
+            let open = card.items.filter { !$0.done }
+            VStack(alignment: .leading, spacing: 4) {
+                if open.isEmpty {
+                    Text(card.items.isEmpty ? "Vacía" : "Todo hecho")
+                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .tertiaryLabel))
+                } else {
+                    ForEach(open.prefix(12)) { item in
                         HStack(spacing: 6) {
-                            Circle()
-                                .stroke(Theme.cardText(dark).opacity(0.55), lineWidth: 1.6)
-                                .frame(width: 8, height: 8)
-                            Text(s.text)
-                                .font(AppFont.jost(12))
-                                .lineLimit(1)
-                                .foregroundColor(dark ? Color.white.opacity(0.7) : Color(red: 40/255, green: 30/255, blue: 20/255).opacity(0.75))
+                            Circle().stroke(Color(uiColor: .tertiaryLabel), lineWidth: 1.6)
+                                .frame(width: 10, height: 10)
+                            Text(item.text).font(.system(size: 13))
+                                .foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(1)
                             Spacer(minLength: 0)
                         }
-                        .padding(.leading, 16)
-                        .opacity(0.8)
                     }
                 }
             }
-            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - Caja IA: Anotar / Buscar
+struct DockView: View {
+    var onSearch: (String) -> Void
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var ai: AIController
+    @State private var mode = 0
+    @State private var text = ""
+    @State private var photoItem: PhotosPickerItem? = nil
+    @StateObject private var recorder = VoiceRecorder()
+
+    var canSend: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (mode == 0 && ai.attach != nil)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Picker("", selection: $mode) {
+                Label("Anotar", systemImage: "square.and.pencil").tag(0)
+                Label("Buscar", systemImage: "magnifyingglass").tag(1)
+            }
+            .pickerStyle(.segmented)
+            if recorder.recording {
+                HStack(spacing: 12) {
+                    Button(action: { recorder.stop(send: false) }) {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }
+                    Circle().fill(Color.red).frame(width: 10, height: 10)
+                    Text("Grabando \(recorder.seconds / 60):\(String(format: "%02d", recorder.seconds % 60))")
+                        .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                    Spacer()
+                    Button(action: { recorder.stop(send: true) }) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.green).cornerRadius(22)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 54)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .cornerRadius(24)
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(uiColor: .separator), lineWidth: 1))
+            } else {
+                HStack(alignment: .bottom, spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 2) {
+                        if mode == 0 { photoButton }
+                        TextField(mode == 0 ? "Escribe o dicta…" : "Busca con IA…",
+                                  text: $text, axis: .vertical)
+                            .font(.system(size: 16))
+                            .lineLimit(1...5)
+                            .padding(.horizontal, 8).padding(.vertical, 14)
+                        if canSend {
+                            Button(action: send) {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(Color(uiColor: .systemBackground))
+                                    .frame(width: 40, height: 40)
+                                    .background(Color(uiColor: .label)).cornerRadius(20)
+                            }
+                            .padding(.bottom, 6).padding(.trailing, 4)
+                        }
+                    }
+                    .frame(minHeight: 52)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                    .cornerRadius(24)
+                    .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color(uiColor: .separator), lineWidth: 1))
+                    if mode == 0 {
+                        Button(action: startRecording) {
+                            Image(systemName: "mic.fill")
+                                .font(.system(size: 20))
+                                .foregroundColor(Color(uiColor: .systemBackground))
+                                .frame(width: 52, height: 52)
+                                .background(Color(uiColor: .label)).cornerRadius(26)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+        .animation(.easeOut(duration: 0.2), value: mode)
+        .onAppear {
+            recorder.onFinish = { b64 in
+                if let b64 { ai.submit(text: "", audio: ("audio/wav", b64)) }
+                else { store.showToast("Muy corto, inténtalo otra vez") }
+            }
+        }
+    }
+
+    var photoButton: some View {
+        Group {
+            if let img = ai.attach {
+                Button(action: { ai.clearAttach() }) {
+                    Image(uiImage: img).resizable().scaledToFill()
+                        .frame(width: 40, height: 40).clipped().cornerRadius(20)
+                }
+                .padding(.bottom, 6).padding(.leading, 6)
+            } else {
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 20, weight: .medium))
+                        .foregroundColor(Color(uiColor: .secondaryLabel))
+                        .frame(width: 40, height: 40)
+                }
+                .padding(.bottom, 6).padding(.leading, 6)
+                .onChange(of: photoItem) { item in
+                    guard let item else { return }
+                    Task {
+                        if let data = try? await item.loadTransferable(type: Data.self),
+                           let img = UIImage(data: data) { ai.setAttach(img) }
+                        photoItem = nil
+                    }
+                }
+            }
+        }
+    }
+
+    func send() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = ""
+        if mode == 1 {
+            if !t.isEmpty { onSearch(t) }
+        } else {
+            ai.submit(text: t)
+        }
+    }
+    func startRecording() {
+        if Keychain.geminiKey().isEmpty {
+            store.showToast("Falta tu clave de Gemini, ponla en Ajustes")
+            return
+        }
+        recorder.requestPermission { ok in
+            if ok {
+                if !recorder.start() { store.showToast("No pude grabar") }
+            } else {
+                store.showToast("No tengo permiso del micrófono")
+            }
+        }
+    }
+}
+
+// MARK: - Buscar
+struct SearchView: View {
+    let initialQuery: String
+    var openCard: (String) -> Void
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var ai: AIController
+    @Environment(\.dismiss) var dismiss
+    @State private var q = ""
+    @State private var answer: String? = nil
+    @State private var hits: [(cardId: String, itemId: String?)] = []
+    @State private var state = 0
+
+    var localHits: [(card: Card, snippet: String)] {
+        let n = Txt.norm(q.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !n.isEmpty else { return [] }
+        var out: [(Card, String)] = []
+        for c in store.cards {
+            if Txt.norm(c.title).contains(n) { out.append((c, c.title)) }
+            for b in c.blocks {
+                let t = b.type == "text" ? (b.text ?? "") : ((b.title ?? "") + " " + (b.url ?? ""))
+                if !t.trimmingCharacters(in: .whitespaces).isEmpty, Txt.norm(t).contains(n) {
+                    out.append((c, String(t.prefix(90))))
+                }
+            }
+            for i in c.items where Txt.norm(i.text).contains(n) { out.append((c, i.text)) }
+        }
+        return out
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if state == 1 {
+                    HStack { ProgressView(); Text("Buscando con IA…") }
+                } else if state == 2 {
+                    Text("No pude conectar con la IA.").foregroundColor(.secondary)
+                }
+                if let answer, !answer.isEmpty {
+                    Section { Text(answer).font(.system(size: 15, weight: .semibold)) }
+                }
+                if !hits.isEmpty {
+                    Section("Con IA") {
+                        ForEach(hits.indices, id: \.self) { i in
+                            if let c = store.card(hits[i].cardId) {
+                                hitRow(c, snippet: snippet(c, itemId: hits[i].itemId))
+                            }
+                        }
+                    }
+                }
+                if !localHits.isEmpty {
+                    Section("En tus notas") {
+                        ForEach(localHits.indices, id: \.self) { i in
+                            hitRow(localHits[i].card, snippet: localHits[i].snippet)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Buscar")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $q, prompt: "Busca en tus notas")
+            .onSubmit(of: .search) { runAI() }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Cerrar") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Buscar con IA") { runAI() }.disabled(q.isEmpty)
+                }
+            }
+            .onAppear {
+                q = initialQuery
+                if !initialQuery.isEmpty { runAI() }
+            }
+        }
+    }
+
+    func snippet(_ c: Card, itemId: String?) -> String {
+        guard let itemId else { return c.title }
+        if let i = c.items.first(where: { $0.id == itemId }) { return i.text }
+        if let b = c.blocks.first(where: { $0.id == itemId }) {
+            return b.type == "text" ? String((b.text ?? "").prefix(90)) : (b.url ?? "Vídeo guardado")
+        }
+        return c.title
+    }
+    func hitRow(_ c: Card, snippet: String) -> some View {
+        Button(action: { openCard(c.id) }) {
+            HStack(spacing: 12) {
+                CardIcon(card: c, size: 20)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.title).font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color(uiColor: .label))
+                    Text(snippet).font(.system(size: 14))
+                        .foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(2)
+                }
+            }
+        }
+    }
+    func runAI() {
+        let v = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty else { return }
+        if Keychain.geminiKey().isEmpty {
+            state = 2
+            answer = "Falta tu clave de Gemini en Ajustes. La búsqueda de abajo sí funciona sin clave."
+            return
+        }
+        state = 1
+        Task {
+            do {
+                let r = try await ai.aiSearch(v)
+                answer = r.answer
+                hits = r.hits
+                state = 0
+            } catch { state = 2 }
+        }
+    }
+}
+
+// MARK: - Editar nota
+struct EditSheet: View {
+    let cardId: String
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    var card: Card? { store.card(cardId) }
+
+    var body: some View {
+        NavigationStack {
+            if let card {
+                Form {
+                    Section("Título") {
+                        TextField("Título", text: Binding(
+                            get: { card.title },
+                            set: { store.updateCard(id: card.id, title: $0) }))
+                    }
+                    Section("Icono") {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 10) {
+                            ForEach(Palette.icons, id: \.self) { ic in
+                                Button(action: { store.updateCard(id: card.id, icon: ic) }) {
+                                    Image(systemName: ic)
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundColor(Palette.accent(card.color))
+                                        .frame(width: 44, height: 44)
+                                        .background(Palette.accent(card.color)
+                                            .opacity(card.icon == ic ? 0.3 : 0.12))
+                                        .cornerRadius(12)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Section("Color") {
+                        HStack(spacing: 10) {
+                            ForEach(Palette.keys, id: \.self) { k in
+                                Button(action: { store.updateCard(id: card.id, color: k) }) {
+                                    Circle().fill(Palette.bg(k, dark: false))
+                                        .frame(width: 34, height: 34)
+                                        .overlay(Circle().stroke(Palette.accent(k),
+                                                                 lineWidth: card.color == k ? 3 : 1))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Section("Tamaño") {
+                        Picker("", selection: Binding(
+                            get: { card.size },
+                            set: { store.updateCard(id: card.id, size: $0) })) {
+                            Text("1×1").tag("sq")
+                            Text("2×1").tag("wide")
+                            Text("1×2").tag("tall")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Section("Tipo") {
+                        Picker("", selection: Binding(
+                            get: { card.kind },
+                            set: { store.convertKind(id: card.id, to: $0) })) {
+                            Text("Lista").tag("list")
+                            Text("Nota").tag("note")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    Section {
+                        Button("Eliminar nota", role: .destructive) {
+                            store.deleteCard(id: card.id)
+                            dismiss()
+                        }
+                    }
+                }
+                .navigationTitle("Editar")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Listo") { dismiss() }.fontWeight(.semibold)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+// MARK: - Ajustes
+struct SettingsView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    @State private var key = ""
+    @State private var msg = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Clave de Gemini", text: $key)
+                        .autocapitalization(.none)
+                        .autocorrectionDisabled()
+                    Button("Guardar y probar") { testKey() }
+                    if !msg.isEmpty { Text(msg).font(.system(size: 14)).foregroundColor(.secondary) }
+                } header: {
+                    Text("IA (Gemini)")
+                } footer: {
+                    Text("Tu clave se guarda solo en el llavero de este iPhone. Sin clave, la app funciona a mano y la IA avisa.")
+                }
+                Section("Datos") {
+                    Text("\(store.cards.count) notas, guardadas solo en este iPhone.")
+                        .foregroundColor(.secondary)
+                }
+            }
+            .navigationTitle("Ajustes")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Listo") { dismiss() }.fontWeight(.semibold)
+                }
+            }
+            .onAppear { key = Keychain.geminiKey() }
+        }
+    }
+    func testKey() {
+        Keychain.saveGeminiKey(key.trimmingCharacters(in: .whitespacesAndNewlines))
+        msg = "Probando…"
+        Task {
+            do {
+                _ = try await Gemini.call(parts: [["text": "Responde {\"ok\":true}"]],
+                                          system: "Responde solo JSON.")
+                msg = "Funciona ✓"
+            } catch GeminiError.badKey {
+                msg = "Clave no válida"
+            } catch GeminiError.noKey {
+                msg = "Pega tu clave primero"
+            } catch {
+                msg = "No se pudo conectar"
+            }
         }
     }
 }
