@@ -97,6 +97,7 @@ struct HomeView: View {
     @State private var dragPoint: CGPoint = .zero
     @State private var menuOpen = false
     @State private var drawerDrag: CGFloat = 0
+    @State private var drawerSession = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardOpen = false
     @State private var resizingId: String? = nil
@@ -121,6 +122,7 @@ struct HomeView: View {
                     setMenu(false)
                     openId = id
                 })
+                .id(drawerSession)
                 .frame(width: drawerWidth)
                 .accessibilityAction(.escape) { setMenu(false) }
                 .allowsHitTesting(menuOpen)
@@ -182,28 +184,24 @@ struct HomeView: View {
                 .allowsHitTesting(!menuOpen)
                 .offset(x: reveal)
                 if menuOpen {
-                    Button { setMenu(false) } label: {
-                        Rectangle().fill(.black.opacity(0.23))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Cerrar menú")
-                    .accessibilityIdentifier("close-drawer")
-                    .frame(width: max(0, geo.size.width - reveal), height: geo.size.height)
-                    .offset(x: reveal)
-                    .simultaneousGesture(DragGesture(minimumDistance: 15, coordinateSpace: .global)
-                        .onChanged { value in
-                            guard !reduceMotion else { return }
-                            let t = value.translation
-                            drawerDrag = abs(t.width) > abs(t.height) * 1.4 ? min(0, t.width) : 0
-                        }
-                        .onEnded { value in
-                            let t = value.translation
-                            setMenu(!(t.width < -55 && abs(t.width) > abs(t.height) * 1.4))
-                        })
+                    Rectangle().fill(.black.opacity(0.23))
+                        .contentShape(Rectangle())
+                        .frame(width: max(0, geo.size.width - reveal))
+                        .frame(maxHeight: .infinity)
+                        .offset(x: reveal)
+                        .ignoresSafeArea(.container, edges: .vertical)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel("Cerrar menú")
+                        .accessibilityIdentifier("close-drawer")
+                        .accessibilityAction { setMenu(false) }
+
                 }
             }
-            .background(EdgePanView(active: !editing && !keyboardOpen && !menuOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen) { progress, finished in
+            .background(EdgePanView(
+                canOpen: !editing && !keyboardOpen && !menuOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen,
+                closeBoundary: menuOpen && openId == nil ? reveal : nil,
+                close: { setMenu(false) }
+            ) { progress, finished in
                 if let completed = finished {
                     setMenu(completed && progress > min(70, drawerWidth / 3))
                 } else {
@@ -234,6 +232,8 @@ struct HomeView: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88)) {
             menuOpen = open
             drawerDrag = 0
+        } completion: {
+            if !menuOpen && drawerDrag == 0 { drawerSession += 1 }
         }
     }
 
@@ -621,13 +621,21 @@ struct NotesDrawer: View {
                             guard let from = store.cards.firstIndex(where: { $0.id == card.id }) else { return }
                             store.moveCard(from: from, to: from + (direction == .increment ? -1 : 1))
                         }
-                        .highPriorityGesture(DragGesture(minimumDistance: 8, coordinateSpace: .named("drawer-list"))
-                            .onChanged { value in
-                                if dragId == nil { dragId = card.id }
-                                guard dragId == card.id else { return }
-                                reorder(card.id, at: value.location.y)
+                        .overlay {
+                            DrawerHandlePress { state, y in
+                                switch state {
+                                case .began: dragId = card.id
+                                case .changed:
+                                    guard dragId == card.id else { return }
+                                    reorder(card.id, at: y)
+                                case .ended:
+                                    if dragId == card.id { reorder(card.id, at: y) }
+                                    dragId = nil
+                                default: dragId = nil
+                                }
                             }
-                            .onEnded { _ in dragId = nil })
+                            .accessibilityHidden(true)
+                        }
                 }
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 7))
                 .listRowBackground(Color.clear)
@@ -641,13 +649,12 @@ struct NotesDrawer: View {
                 .background {
                     GeometryReader { proxy in
                         Color.clear.preference(key: DrawerRowBounds.self,
-                                               value: [card.id: proxy.frame(in: .named("drawer-list"))])
+                                               value: [card.id: proxy.frame(in: .global)])
                     }
                 }
             }
         }
         .listStyle(.plain)
-        .coordinateSpace(name: "drawer-list")
         .onPreferenceChange(DrawerRowBounds.self) { rowBounds = $0 }
         .scrollContentBackground(.hidden)
         .background((scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef")).ignoresSafeArea())
@@ -675,10 +682,37 @@ private struct DrawerRowBounds: PreferenceKey {
     }
 }
 
+// Solo captura la pulsación sobre los tres puntos; el resto sigue siendo List.
+private struct DrawerHandlePress: UIViewRepresentable {
+    var onPress: (UIGestureRecognizer.State, CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
+        press.minimumPressDuration = 0.14
+        press.allowableMovement = 8
+        view.addGestureRecognizer(press)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.onPress = onPress }
+
+    final class Coordinator: NSObject {
+        var onPress: ((UIGestureRecognizer.State, CGFloat) -> Void)?
+        @objc func pressed(_ gesture: UILongPressGestureRecognizer) {
+            onPress?(gesture.state, gesture.location(in: gesture.view?.window).y)
+        }
+    }
+}
+
 // Gesto nativo de borde de pantalla (UIKit): solo borde izquierdo,
 // no bloquea toques en el resto de la app.
 struct EdgePanView: UIViewRepresentable {
-    let active: Bool
+    let canOpen: Bool
+    let closeBoundary: CGFloat?
+    let close: () -> Void
     var onPan: (CGFloat, Bool?) -> Void
 
     func makeUIView(context: Context) -> Probe {
@@ -688,7 +722,10 @@ struct EdgePanView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Probe, context: Context) {
-        view.pan.isEnabled = active
+        view.pan.isEnabled = canOpen
+        view.closeTap.isEnabled = closeBoundary != nil
+        view.closeBoundary = closeBoundary
+        view.onClose = close
         view.onPan = onPan
     }
 
@@ -696,6 +733,13 @@ struct EdgePanView: UIViewRepresentable {
 
     final class Probe: UIView, UIGestureRecognizerDelegate {
         var onPan: ((CGFloat, Bool?) -> Void)?
+        var closeBoundary: CGFloat?
+        var onClose: (() -> Void)?
+        lazy var closeTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+            tap.delegate = self
+            return tap
+        }()
         private weak var currentWindow: UIWindow?
         lazy var pan: UIScreenEdgePanGestureRecognizer = {
             let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handle(_:)))
@@ -710,18 +754,26 @@ struct EdgePanView: UIViewRepresentable {
             if let window {
                 currentWindow = window
                 window.addGestureRecognizer(pan)
+                window.addGestureRecognizer(closeTap)
             }
         }
 
         func disconnect() {
             currentWindow?.removeGestureRecognizer(pan)
+            currentWindow?.removeGestureRecognizer(closeTap)
             currentWindow = nil
         }
 
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            if gestureRecognizer === closeTap {
+                guard let closeBoundary else { return false }
+                return gestureRecognizer.location(in: currentWindow).x >= closeBoundary
+            }
             let velocity = pan.velocity(in: pan.view)
             return velocity.x > abs(velocity.y) * 1.25
         }
+
+        @objc private func tapped(_ recognizer: UITapGestureRecognizer) { onClose?() }
 
         @objc private func handle(_ recognizer: UIScreenEdgePanGestureRecognizer) {
             let x = recognizer.translation(in: recognizer.view).x

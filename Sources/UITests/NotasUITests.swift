@@ -13,7 +13,7 @@ final class NotasUITests: XCTestCase {
         let compra = app.buttons["drawer-card-Compra"]
         XCTAssertTrue(compra.waitForExistence(timeout: 5))
         XCTAssertTrue(compra.isHittable)
-        let close = app.buttons["close-drawer"]
+        let close = app.descendants(matching: .any)["close-drawer"].firstMatch
         XCTAssertTrue(close.isHittable)
         XCTAssertGreaterThan(close.frame.minX, origin + app.windows.firstMatch.frame.width * 0.6)
         XCTAssertLessThan(compra.frame.midX, close.frame.minX)
@@ -33,10 +33,10 @@ final class NotasUITests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.46))
         center.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(menu.isHittable)
-        XCTAssertFalse(app.buttons["close-drawer"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["close-drawer"].firstMatch.exists)
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.46)).withOffset(CGVector(dx: 2, dy: 0))
         edge.press(forDuration: 0.05, thenDragTo: end)
-        let close = app.buttons["close-drawer"]
+        let close = app.descendants(matching: .any)["close-drawer"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["drawer-card-Hoy"].isHittable)
         shot(app, "03-cajon-gesto-borde")
@@ -107,7 +107,7 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(hoy.isHittable)
         ideas.swipeLeft()
         XCTAssertTrue(app.buttons["Eliminar"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["close-drawer"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["close-drawer"].firstMatch.exists)
         shot(app, "08-cajon-papelera")
         // Cancelar la acción sin borrar la nota.
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
@@ -117,7 +117,7 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let destination = hoy.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.35))
-        grip.press(forDuration: 0.06, thenDragTo: destination)
+        grip.press(forDuration: 0.35, thenDragTo: destination)
         XCTAssertLessThan(ideas.frame.minY, hoy.frame.minY)
         shot(app, "09-cajon-reordenado")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
