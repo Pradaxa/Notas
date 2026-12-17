@@ -166,10 +166,9 @@ struct HomeView: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
                     })
                     .frame(width: 300)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .offset(x: (menuOpen ? 0 : -300) + (menuOpen ? min(0, drawerDrag) : max(0, drawerDrag)))
-                    .gesture(DragGesture(minimumDistance: 6)
-                        .onChanged { v in drawerDrag = v.translation.width }
+                    .offset(x: -(geo.size.width - 300) / 2 + (menuOpen ? 0 : -300) + (menuOpen ? min(0, drawerDrag) : max(0, drawerDrag)))
+                    .simultaneousGesture(DragGesture(minimumDistance: 24)
+                        .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) * 2 { drawerDrag = v.translation.width } }
                         .onEnded { v in
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
                                 if v.translation.width < -70 { menuOpen = false }
@@ -177,19 +176,19 @@ struct HomeView: View {
                             }
                         })
                 }
-                // Borde izquierdo: deslizar abre el cajón.
-                Color.clear.frame(width: 22).frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 12)
-                        .onChanged { v in if !menuOpen && v.translation.width > 0 { drawerDrag = min(v.translation.width, 300) } }
-                        .onEnded { v in
-                            withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
-                                if v.translation.width > 70 { menuOpen = true }
-                                drawerDrag = 0
-                            }
-                        })
             }
         }
+        .background(EdgePanView { progress, ended in
+            if menuOpen { return }
+            if ended {
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
+                    if progress > 70 { menuOpen = true }
+                    drawerDrag = 0
+                }
+            } else {
+                drawerDrag = min(max(progress, 0), 300)
+            }
+        })
         .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id })) { s in
             DetailView(cardId: s.id)
         }
@@ -500,88 +499,121 @@ struct SiriThinking: View {
     }
 }
 
-// MARK: - Cajón hamburguesa: listado, ordenar con 3 líneas, deslizar borra
+// MARK: - Cajón hamburguesa nativo: List de SwiftUI, swipeActions y reordenar
 struct NotesDrawer: View {
     var openCard: (String) -> Void
     @EnvironmentObject var store: Store
     @Environment(\.colorScheme) var scheme
-    @State private var swipeId: String? = nil
-    @State private var swipeX: CGFloat = 0
     @State private var dragId: String? = nil
-    @State private var dragY: CGFloat = 0
-    let rowH: CGFloat = 58
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Notas").font(.system(size: 22, weight: .bold))
-                .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 10)
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(store.cards) { card in row(card) }
+        NavigationStack {
+            List {
+                ForEach(store.cards) { card in
+                    Button { openCard(card.id) } label: {
+                        HStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Palette.accent(card.color))
+                                .frame(width: 4, height: 34)
+                            CardIcon(card: card, size: 20)
+                            Text(card.title)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(Color(uiColor: .label))
+                                .lineLimit(1)
+                            Spacer()
+                            Image(systemName: "line.3.horizontal")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Color(uiColor: .tertiaryLabel))
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
+                            Label("Eliminar", systemImage: "trash")
+                        }
+                    }
+                    .onDrag {
+                        dragId = card.id
+                        return NSItemProvider(object: card.id as NSString)
+                    }
+                    .onDrop(of: [.text], delegate: DrawerDropDelegate(
+                        target: card, dragId: $dragId, store: store))
                 }
-                .padding(.horizontal, 8).padding(.bottom, 16)
+                .onMove { from, to in
+                    guard let f = from.first else { return }
+                    store.moveCard(from: f, to: to > f ? to - 1 : to)
+                }
+                .onDelete { idx in
+                    for i in idx { store.deleteCard(id: store.cards[i].id) }
+                }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Notas")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar { EditButton() }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(maxHeight: .infinity)
         .background(scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef"))
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
         .padding(.vertical, 10).padding(.leading, 8)
     }
-    func row(_ card: Card) -> some View {
-        ZStack(alignment: .trailing) {
-            Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
-                VStack(spacing: 2) {
-                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold))
-                    Text("Eliminar").font(.system(size: 11, weight: .semibold))
-                }
-                .foregroundColor(.white).frame(width: 76, height: rowH)
-                .background(Color.red).cornerRadius(14)
-            }
-            HStack(spacing: 12) {
-                CardIcon(card: card, size: 20)
-                Text(card.title).font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(Color(uiColor: .label)).lineLimit(1)
-                Spacer()
-                Circle().fill(Palette.accent(card.color)).frame(width: 9, height: 9)
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(uiColor: .tertiaryLabel))
-                    .frame(width: 36, height: rowH).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 4)
-                        .onChanged { v in
-                            if dragId == nil { dragId = card.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                            guard dragId == card.id else { return }
-                            dragY = v.translation.height
-                            if let from = store.cards.firstIndex(where: { $0.id == card.id }) {
-                                let to = min(max(from + Int((v.translation.height / rowH).rounded()), 0), store.cards.count - 1)
-                                if to != from { store.moveCard(from: from, to: to) }
-                            }
-                        }
-                        .onEnded { _ in dragId = nil; dragY = 0 })
-            }
-            .padding(.leading, 10)
-            .frame(height: rowH)
-            .background(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
-            .cornerRadius(14)
-            .offset(x: swipeId == card.id ? swipeX : 0)
-            .contentShape(Rectangle())
-            .onTapGesture { if swipeId == nil { openCard(card.id) } else { withAnimation { swipeId = nil; swipeX = 0 } } }
-            .gesture(DragGesture(minimumDistance: 14)
-                .onChanged { v in
-                    guard abs(v.translation.width) > abs(v.translation.height) else { return }
-                    swipeId = card.id
-                    swipeX = min(0, max(-84, v.translation.width))
-                }
-                .onEnded { v in
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
-                        if v.translation.width < -160 { store.deleteCard(id: card.id); swipeId = nil; swipeX = 0 }
-                        else if v.translation.width < -40 { swipeX = -84 }
-                        else { swipeId = nil; swipeX = 0 }
-                    }
-                })
+}
+
+struct DrawerDropDelegate: DropDelegate {
+    let target: Card
+    @Binding var dragId: String?
+    let store: Store
+    func dropEntered(info: DropInfo) {
+        guard let dragId, dragId != target.id,
+              let from = store.cards.firstIndex(where: { $0.id == dragId }),
+              let to = store.cards.firstIndex(where: { $0.id == target.id }) else { return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+            store.moveCard(from: from, to: to)
         }
-        .opacity(dragId == card.id ? 0.85 : 1)
-        .zIndex(dragId == card.id ? 5 : 0)
+    }
+    func performDrop(info: DropInfo) -> Bool { dragId = nil; return true }
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+}
+
+// Gesto nativo de borde de pantalla (UIKit): solo borde izquierdo,
+// no bloquea toques en el resto de la app.
+struct EdgePanView: UIViewRepresentable {
+    var onPan: (CGFloat, Bool) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(onPan: onPan) }
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.isUserInteractionEnabled = false
+        DispatchQueue.main.async {
+            guard let window = v.window, context.coordinator.recognizer == nil else { return }
+            let r = UIScreenEdgePanGestureRecognizer(target: context.coordinator,
+                                                     action: #selector(Coordinator.handle(_:)))
+            r.edges = .left
+            window.addGestureRecognizer(r)
+            context.coordinator.recognizer = r
+            context.coordinator.window = window
+        }
+        return v
+    }
+    func updateUIView(_ uiView: UIView, context: Context) { context.coordinator.onPan = onPan }
+    static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        if let r = coordinator.recognizer { coordinator.window?.removeGestureRecognizer(r) }
+    }
+    final class Coordinator: NSObject {
+        var onPan: (CGFloat, Bool) -> Void
+        var recognizer: UIScreenEdgePanGestureRecognizer?
+        weak var window: UIWindow?
+        init(onPan: @escaping (CGFloat, Bool) -> Void) { self.onPan = onPan }
+        @objc func handle(_ r: UIScreenEdgePanGestureRecognizer) {
+            let x = r.translation(in: r.view).x
+            switch r.state {
+            case .changed: onPan(x, false)
+            case .ended, .cancelled, .failed: onPan(x, true)
+            default: break
+            }
+        }
     }
 }
 
