@@ -97,6 +97,9 @@ final class AIController: ObservableObject {
     @Published var pillText = ""
     @Published var attach: UIImage? = nil
     private var attachData: Data? = nil
+    private var sharedImageData: Data? = nil
+    private var sharedVideoData: Data? = nil
+    private var processingShared = false
     unowned var store: Store
 
     init(store: Store) { self.store = store }
@@ -177,7 +180,8 @@ final class AIController: ObservableObject {
                     target = mkCard(nc)
                 }
                 guard var card = target else { continue }
-                if (a["image"] as? Bool) == true, let data = attachData, let img = UIImage(data: data) {
+                if ((a["image"] as? Bool) == true || sharedImageData != nil),
+                   let data = sharedImageData ?? attachData, let img = UIImage(data: data) {
                     if !card.isNote {
                         var nc = a["newCard"] as? [String: Any] ?? [:]
                         if nc["title"] == nil { nc["title"] = "Fotos"; nc["icon"] = "camera.fill" }
@@ -185,6 +189,15 @@ final class AIController: ObservableObject {
                         card = mkCard(nc)
                     }
                     if store.addPhoto(cardId: card.id, image: img) != nil { n += 1 }
+                }
+                if let vdata = sharedVideoData {
+                    if !card.isNote {
+                        var nc = a["newCard"] as? [String: Any] ?? [:]
+                        if nc["title"] == nil { nc["title"] = "Vídeos"; nc["icon"] = "video.fill" }
+                        nc["kind"] = "note"
+                        card = mkCard(nc)
+                    }
+                    if store.addVideoFile(cardId: card.id, data: vdata) != nil { n += 1 }
                 }
                 for it in (a["items"] as? [[String: Any]] ?? []) {
                     guard let text = it["text"] as? String, !text.isEmpty else { continue }
@@ -243,6 +256,61 @@ final class AIController: ObservableObject {
             _ = restored
         }
         return true
+    }
+
+
+    /// Al abrir la app: clasifica lo compartido con Gemini; sin clave o si falla, nota nueva a mano.
+    func processSharedInbox() {
+        guard !processingShared else { return }
+        let pending = SharedInbox.pending()
+        if pending.isEmpty { return }
+        processingShared = true
+        Task {
+            for entry in pending {
+                let ok = await importShared(entry.item, imageData: entry.imageData, videoData: entry.videoData)
+                if ok { SharedInbox.remove(entry.item) }
+            }
+            processingShared = false
+        }
+    }
+    private func importShared(_ item: SharedItem, imageData: Data?, videoData: Data?) async -> Bool {
+        if Keychain.geminiKey().isEmpty { manualShared(item, imageData: imageData, videoData: videoData); return true }
+        busy = true; pillText = "Colocando lo compartido…"
+        defer { busy = false; pillText = "" }
+        var desc = "El usuario ha compartido esto a Notas desde otra app. Clasifícalo: mételo en la nota existente que encaje o crea una nueva con color e icono según tema."
+        if let t = item.title, !t.isEmpty { desc += "\nTítulo: " + t }
+        if let t = item.text, !t.isEmpty { desc += "\nTexto: " + t }
+        if let u = item.url { desc += "\nEnlace exacto, inclúyelo tal cual como item: " + u }
+        if imageData != nil { desc += "\nHay foto adjunta: pon \"image\":true en la acción add y la foto irá a esa nota." }
+        if videoData != nil { desc += "\nHay vídeo adjunto: irá a la nota que elijas, que debe ser tipo note." }
+        var parts: [[String: Any]] = [["text": desc]]
+        if let imageData, let img = UIImage(data: imageData), let small = Store.shrink(img, maxSide: 1280) {
+            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": small.base64EncodedString()]])
+        }
+        do {
+            let res = try await Gemini.call(parts: parts,
+                system: Prompts.system(date: Store.todayES, ctx: store.ctxJSON()))
+            sharedImageData = imageData; sharedVideoData = videoData
+            let applied = applyActions(res)
+            sharedImageData = nil; sharedVideoData = nil
+            if applied { return true }
+        } catch { sharedImageData = nil; sharedVideoData = nil }
+        manualShared(item, imageData: imageData, videoData: videoData)
+        return true
+    }
+    private func manualShared(_ item: SharedItem, imageData: Data?, videoData: Data?) {
+        let title = item.title ?? item.text.map { String($0.prefix(30)) }
+            ?? item.url.map { Txt.domain($0) } ?? (videoData != nil ? "Vídeo" : "Compartido")
+        let card = store.makeCard(title: title, icon: videoData != nil ? "video.fill" : "link",
+                                  color: nil, size: "sq", kind: "note")
+        if let t = item.text, !t.isEmpty { store.addBlock(cardId: card.id, block: Block(type: "text", text: t)) }
+        if let u = item.url {
+            store.addBlock(cardId: card.id, block: Block(type: Txt.isVideoURL(u) ? "video" : "link",
+                                                         url: Txt.fixURL(u), title: item.title))
+        }
+        if let imageData, let img = UIImage(data: imageData) { _ = store.addPhoto(cardId: card.id, image: img) }
+        if let videoData { _ = store.addVideoFile(cardId: card.id, data: videoData) }
+        store.showToast("Compartido guardado en Notas")
     }
 
     func aiSearch(_ q: String) async throws -> SearchResult {

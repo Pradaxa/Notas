@@ -1,81 +1,66 @@
 import UIKit
 import UniformTypeIdentifiers
 
+/// Compartir -> Notas: guarda enlace/texto/foto/vídeo en la bandeja compartida.
+/// La IA clasifica al abrir la app; aquí no se pide clave ni se hace red.
 final class ShareViewController: UIViewController {
     private let label = UILabel()
-
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor.black.withAlphaComponent(0.25)
-        let card = UIView()
-        card.backgroundColor = UIColor(red: 0.965, green: 0.937, blue: 0.902, alpha: 1)
-        card.layer.cornerRadius = 22
-        card.translatesAutoresizingMaskIntoConstraints = false
+        view.backgroundColor = .systemBackground
         label.text = "Guardando en Notas…"
-        label.font = .systemFont(ofSize: 17, weight: .semibold)
-        label.textColor = .black
+        label.font = .preferredFont(forTextStyle: .headline)
         label.textAlignment = .center
-        label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(label)
-        view.addSubview(card)
+        view.addSubview(label)
         NSLayoutConstraint.activate([
-            card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            card.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            card.widthAnchor.constraint(equalToConstant: 260),
-            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
-            label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -24),
-            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16)
+            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24)
         ])
-        Task { await handle() }
+        Task { await collect() }
     }
-
-    private func handle() async {
-        var texts: [String] = []
-        var image: Data?
-        let items = (extensionContext?.inputItems as? [NSExtensionItem]) ?? []
-        for item in items {
-            if let a = item.attributedContentText?.string.trimmingCharacters(in: .whitespacesAndNewlines), !a.isEmpty {
-                texts.append(a)
-            }
-            for p in item.attachments ?? [] {
-                if image == nil, p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                    image = await loadImage(p)
-                } else if p.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                    if let u = try? await p.loadItem(forTypeIdentifier: UTType.url.identifier) as? URL, !u.isFileURL {
-                        texts.append(u.absoluteString)
-                    }
-                } else if p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                    if let s = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier) as? String {
-                        texts.append(s.trimmingCharacters(in: .whitespacesAndNewlines))
-                    }
+    private func finish(ok: Bool) {
+        label.text = ok ? "Guardado en Notas ✓" : "No pude guardarlo"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            if ok { self.extensionContext?.completeRequest(returningItems: nil) }
+            else { self.extensionContext?.cancelRequest(withError: NSError(domain: "NotasShare", code: 1)) }
+        }
+    }
+    private func collect() async {
+        var item = SharedItem()
+        var imageData: Data? = nil
+        var videoData: Data? = nil
+        let providers = (extensionContext?.inputItems as? [NSExtensionItem] ?? [])
+            .flatMap { $0.attachments ?? [] }
+        for p in providers {
+            if item.url == nil, p.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+               let v = try? await p.loadItem(forTypeIdentifier: UTType.url.identifier),
+               let u = v as? URL, u.scheme?.hasPrefix("http") == true {
+                item.url = u.absoluteString
+            } else if imageData == nil, p.hasItemConformingToTypeIdentifier(UTType.image.identifier),
+                      let v = try? await p.loadItem(forTypeIdentifier: UTType.image.identifier) {
+                if let img = v as? UIImage { imageData = img.jpegData(compressionQuality: 0.85) }
+                else if let d = v as? Data, let img = UIImage(data: d) { imageData = img.jpegData(compressionQuality: 0.85) }
+                else if let u = v as? URL, let d = try? Data(contentsOf: u), let img = UIImage(data: d) {
+                    imageData = img.jpegData(compressionQuality: 0.85)
                 }
+            } else if videoData == nil, p.hasItemConformingToTypeIdentifier(UTType.movie.identifier),
+                      let v = try? await p.loadItem(forTypeIdentifier: UTType.movie.identifier) {
+                if let u = v as? URL { videoData = try? Data(contentsOf: u) }
+                else if let d = v as? Data { videoData = d }
+            } else if item.text == nil, p.hasItemConformingToTypeIdentifier(UTType.plainText.identifier),
+                      let v = try? await p.loadItem(forTypeIdentifier: UTType.plainText.identifier),
+                      let s = v as? String {
+                item.text = s
             }
         }
-        var seen = Set<String>()
-        let joined = texts.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: "\n")
-        let ok = (joined.isEmpty && image == nil) ? false
-            : Shared.addInbox(text: joined, imageJPEG: image, focus: false, allowLocalFallback: false)
-        await MainActor.run {
-            label.text = ok ? "Guardado en Notas ✓\nSe coloca al abrir la app" : "No se pudo guardar"
+        if let t = (extensionContext?.inputItems.first as? NSExtensionItem)?
+            .attributedContentText?.string, !t.isEmpty, item.title == nil {
+            item.title = t
         }
-        try? await Task.sleep(nanoseconds: 900_000_000)
-        extensionContext?.completeRequest(returningItems: nil)
-    }
-
-    private func loadImage(_ p: NSItemProvider) async -> Data? {
-        guard let obj = try? await p.loadItem(forTypeIdentifier: UTType.image.identifier) else { return nil }
-        var ui: UIImage?
-        if let u = obj as? URL { ui = UIImage(contentsOfFile: u.path) }
-        else if let i = obj as? UIImage { ui = i }
-        else if let d = obj as? Data { ui = UIImage(data: d) }
-        guard let img = ui else { return nil }
-        let maxSide: CGFloat = 1280
-        let s = min(1, maxSide / max(img.size.width, img.size.height))
-        let size = CGSize(width: img.size.width * s, height: img.size.height * s)
-        let r = UIGraphicsImageRenderer(size: size)
-        let small = r.image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
-        return small.jpegData(compressionQuality: 0.8)
+        let has = item.url != nil || item.text != nil || imageData != nil || videoData != nil
+        finish(ok: has && SharedInbox.save(item, imageData: imageData, videoData: videoData))
     }
 }

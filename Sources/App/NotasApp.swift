@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct NotasApp: App {
@@ -17,6 +18,11 @@ struct NotasApp: App {
             HomeView()
                 .environmentObject(store)
                 .environmentObject(ai)
+                .onAppear { ai.processSharedInbox() }
+                .onReceive(NotificationCenter.default.publisher(
+                    for: UIApplication.didBecomeActiveNotification)) { _ in
+                    ai.processSharedInbox()
+                }
         }
     }
 }
