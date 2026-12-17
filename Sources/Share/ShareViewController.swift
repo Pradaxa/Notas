@@ -22,10 +22,31 @@ final class ShareViewController: UIViewController {
         Task { await collect() }
     }
     private func finish(ok: Bool) {
-        label.text = ok ? "En la caja de Notas ✓" : "No pude guardarlo"
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+        label.text = ok ? "Abriendo Notas…" : "No pude guardarlo"
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
             if ok { self.extensionContext?.completeRequest(returningItems: nil) }
             else { self.extensionContext?.cancelRequest(withError: NSError(domain: "NotasShare", code: 1)) }
+        }
+    }
+    // Las extensiones no tienen openURL directo: se sube por la cadena de
+    // respondedores hasta UIApplication. En LiveContainer el App Group puede
+    // no compartirse, así que el enlace/texto viaja en la propia URL.
+    private func openApp(_ item: SharedItem) {
+        var c = URLComponents()
+        c.scheme = "pradaxanotas"; c.host = "share"
+        var q: [URLQueryItem] = []
+        if let t = item.title { q.append(URLQueryItem(name: "title", value: String(t.prefix(300)))) }
+        if let t = item.text { q.append(URLQueryItem(name: "text", value: String(t.prefix(4000)))) }
+        if let u = item.url { q.append(URLQueryItem(name: "url", value: u)) }
+        c.queryItems = q.isEmpty ? nil : q
+        guard let url = c.url else { return }
+        var responder: UIResponder? = self
+        while let r = responder {
+            if let app = r as? UIApplication {
+                app.open(url, options: [:], completionHandler: nil)
+                return
+            }
+            responder = r.next
         }
     }
     private func collect() async {
@@ -61,6 +82,14 @@ final class ShareViewController: UIViewController {
             item.title = t
         }
         let has = item.url != nil || item.text != nil || imageData != nil || videoData != nil
-        finish(ok: has && SharedInbox.save(item, imageData: imageData, videoData: videoData))
+        guard has else { finish(ok: false); return }
+        // Bandeja App Group: foto/vídeo y respaldo, si el contenedor se comparte.
+        _ = SharedInbox.save(item, imageData: imageData, videoData: videoData)
+        // Respaldo portapapeles por si abrir la app falla dentro de LiveContainer.
+        let clip = [item.title, item.text, item.url].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: "\n")
+        if !clip.isEmpty { UIPasteboard.general.string = clip }
+        openApp(item)
+        finish(ok: true)
     }
 }

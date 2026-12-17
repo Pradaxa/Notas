@@ -298,6 +298,28 @@ final class AIController: ObservableObject {
         processingShared = false
     }
 
+    /// Compartir por URL scheme: no depende del App Group (en LiveContainer
+    /// puede no compartirse). El contenido cae en la caja Anotar.
+    func handleShareURL(_ url: URL) {
+        guard url.scheme == "pradaxanotas" else { return }
+        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func val(_ n: String) -> String? { q.first { $0.name == n }?.value }
+        var lines: [String] = []
+        if let t = val("title"), !t.isEmpty { lines.append(t) }
+        if let t = val("text"), !t.isEmpty, t != val("title") { lines.append(t) }
+        if let u = val("url"), !u.isEmpty { lines.append(u) }
+        if !lines.isEmpty {
+            let incoming = lines.joined(separator: "\n")
+            if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                draftText = incoming
+            } else if !draftText.contains(incoming) {
+                draftText += "\n" + incoming
+            }
+        }
+        processSharedInbox()   // foto/vídeo si la bandeja sí funcionó
+        store.showToast("Compartido en la caja: revísalo y envía")
+    }
+
     func aiSearch(_ q: String) async throws -> SearchResult {
         let res = try await Gemini.call(
             parts: [["text": "Búsqueda del usuario: " + q]],

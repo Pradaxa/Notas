@@ -43,5 +43,16 @@
 	<string>Notas usa el micrófono para que dictes notas por voz a la IA.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Notas usa tus fotos y vídeos para adjuntarlos a tus notas.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.pradaxa.notas</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>pradaxanotas</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

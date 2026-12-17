@@ -21,6 +21,7 @@ struct NotasApp: App {
                 .environmentObject(store)
                 .environmentObject(ai)
                 .onAppear { ai.processSharedInbox() }
+                .onOpenURL { ai.handleShareURL($0) }
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.didBecomeActiveNotification)) { _ in
                     ai.processSharedInbox()
