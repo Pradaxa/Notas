@@ -24,8 +24,9 @@ struct GlassSurface: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .background(tint.opacity(tintOpacity))
+                .background(tint.opacity(tintOpacity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .glassEffect(.regular.tint(tint.opacity(0.25)), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
                         .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)],
@@ -104,6 +105,7 @@ struct HomeView: View {
     @State private var draggingId: String? = nil
     @State private var dragPoint: CGPoint = .zero
     @State private var menuOpen = false
+    @State private var drawerDrag: CGFloat = 0
     @State private var keyboardOpen = false
     @State private var resizingId: String? = nil
     @State private var resizeDelta: CGSize = .zero
@@ -163,6 +165,39 @@ struct HomeView: View {
                     }
                     DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
                 }
+                // Cajón hamburguesa de verdad: entra desde la izquierda,
+                // se abre deslizando desde el borde y se cierra igual.
+                if menuOpen || drawerDrag > 0 {
+                    Color.black.opacity(0.45 * min(1, (menuOpen ? 1 : drawerDrag / 280)))
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = false; drawerDrag = 0 } }
+                    NotesDrawer(openCard: { id in
+                        withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = false }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
+                    })
+                    .frame(width: 300)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .offset(x: (menuOpen ? 0 : -300) + (menuOpen ? min(0, drawerDrag) : max(0, drawerDrag)))
+                    .gesture(DragGesture(minimumDistance: 6)
+                        .onChanged { v in drawerDrag = v.translation.width }
+                        .onEnded { v in
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
+                                if v.translation.width < -70 { menuOpen = false }
+                                drawerDrag = 0
+                            }
+                        })
+                }
+                // Borde izquierdo: deslizar abre el cajón.
+                Color.clear.frame(width: 22).frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 12)
+                        .onChanged { v in if !menuOpen && v.translation.width > 0 { drawerDrag = min(v.translation.width, 300) } }
+                        .onEnded { v in
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) {
+                                if v.translation.width > 70 { menuOpen = true }
+                                drawerDrag = 0
+                            }
+                        })
             }
         }
         .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id })) { s in
@@ -178,12 +213,7 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $settingsOpen) { SettingsView() }
-        .sheet(isPresented: $menuOpen) {
-            NotesMenuView { id in
-                menuOpen = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openId = id }
-            }
-        }
+
     }
 
     var topBar: some View {
@@ -195,7 +225,7 @@ struct HomeView: View {
                     .foregroundColor(.white)
                     .frame(minHeight: 44)
             } else {
-                Button(action: { menuOpen = true }) {
+                Button(action: { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = true } }) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
                         .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
@@ -487,33 +517,88 @@ struct SiriThinking: View {
     }
 }
 
-// MARK: - Menú hamburguesa: listado de notas
-struct NotesMenuView: View {
+// MARK: - Cajón hamburguesa: listado, ordenar con 3 líneas, deslizar borra
+struct NotesDrawer: View {
     var openCard: (String) -> Void
     @EnvironmentObject var store: Store
-    @Environment(\.dismiss) var dismiss
+    @Environment(\.colorScheme) var scheme
+    @State private var swipeId: String? = nil
+    @State private var swipeX: CGFloat = 0
+    @State private var dragId: String? = nil
+    @State private var dragY: CGFloat = 0
+    let rowH: CGFloat = 58
     var body: some View {
-        NavigationStack {
-            List(store.cards) { card in
-                Button(action: { openCard(card.id) }) {
-                    HStack(spacing: 12) {
-                        CardIcon(card: card, size: 20)
-                        Text(card.title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(Color(uiColor: .label))
-                        Spacer()
-                        Circle().fill(Palette.accent(card.color)).frame(width: 10, height: 10)
-                    }
-                    .frame(minHeight: 44)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Notas").font(.system(size: 22, weight: .bold))
+                .padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 10)
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(store.cards) { card in row(card) }
                 }
-            }
-            .navigationTitle("Notas")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) { Button("Cerrar") { dismiss() } }
+                .padding(.horizontal, 8).padding(.bottom, 16)
             }
         }
-        .presentationDetents([.medium, .large])
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(scheme == .dark ? Color(hex: "241a12") : Color(hex: "f7f5ef"))
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: .black.opacity(0.35), radius: 24, x: 8)
+        .padding(.vertical, 10).padding(.leading, 8)
+    }
+    func row(_ card: Card) -> some View {
+        ZStack(alignment: .trailing) {
+            Button(role: .destructive) { store.deleteCard(id: card.id) } label: {
+                VStack(spacing: 2) {
+                    Image(systemName: "trash").font(.system(size: 16, weight: .semibold))
+                    Text("Eliminar").font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundColor(.white).frame(width: 76, height: rowH)
+                .background(Color.red).cornerRadius(14)
+            }
+            HStack(spacing: 12) {
+                CardIcon(card: card, size: 20)
+                Text(card.title).font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(Color(uiColor: .label)).lineLimit(1)
+                Spacer()
+                Circle().fill(Palette.accent(card.color)).frame(width: 9, height: 9)
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color(uiColor: .tertiaryLabel))
+                    .frame(width: 36, height: rowH).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 4)
+                        .onChanged { v in
+                            if dragId == nil { dragId = card.id; UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                            guard dragId == card.id else { return }
+                            dragY = v.translation.height
+                            if let from = store.cards.firstIndex(where: { $0.id == card.id }) {
+                                let to = min(max(from + Int((v.translation.height / rowH).rounded()), 0), store.cards.count - 1)
+                                if to != from { store.moveCard(from: from, to: to) }
+                            }
+                        }
+                        .onEnded { _ in dragId = nil; dragY = 0 })
+            }
+            .padding(.leading, 10)
+            .frame(height: rowH)
+            .background(scheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.04))
+            .cornerRadius(14)
+            .offset(x: swipeId == card.id ? swipeX : 0)
+            .contentShape(Rectangle())
+            .onTapGesture { if swipeId == nil { openCard(card.id) } else { withAnimation { swipeId = nil; swipeX = 0 } } }
+            .gesture(DragGesture(minimumDistance: 14)
+                .onChanged { v in
+                    guard abs(v.translation.width) > abs(v.translation.height) else { return }
+                    swipeId = card.id
+                    swipeX = min(0, max(-84, v.translation.width))
+                }
+                .onEnded { v in
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        if v.translation.width < -160 { store.deleteCard(id: card.id); swipeId = nil; swipeX = 0 }
+                        else if v.translation.width < -40 { swipeX = -84 }
+                        else { swipeId = nil; swipeX = 0 }
+                    }
+                })
+        }
+        .opacity(dragId == card.id ? 0.85 : 1)
+        .zIndex(dragId == card.id ? 5 : 0)
     }
 }
 
@@ -575,7 +660,7 @@ struct DockView: View {
                 .background(boxWhite)
                 .cornerRadius(16)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 if recorder.recording {
                     HStack(spacing: 3) {
                         ForEach(recorder.levels.indices, id: \.self) { i in
@@ -589,9 +674,9 @@ struct DockView: View {
                     ZStack(alignment: .topLeading) {
                         if (mode == 0 ? ai.draftText : text).isEmpty {
                             Text(mode == 0 ? "Qué quieres anotar..?" : "Qué quieres buscar..?")
-                                .font(.system(size: 20))
+                                .font(.system(size: 17))
                                 .foregroundColor(Color(hex: "8a8378"))
-                                .padding(.top, 8)
+                                .padding(.top, 4)
                         }
                         TextField("", text: mode == 0
                             ? Binding(get: { ai.draftText },
@@ -599,13 +684,13 @@ struct DockView: View {
                             : Binding(get: { text },
                                       set: { text = listify(old: text, new: $0) }),
                                   axis: .vertical)
-                            .font(.system(size: 20))
+                            .font(.system(size: 17))
                             .foregroundColor(.black)
                             .tint(.black)
                             .lineLimit(1...6)
                             .focused($focused)
                     }
-                    .frame(minHeight: 52, alignment: .topLeading)
+                    .frame(minHeight: 30, alignment: .topLeading)
                 }
                 HStack(spacing: 14) {
                     if recorder.recording {
@@ -637,8 +722,8 @@ struct DockView: View {
                                     .font(.system(size: 13, weight: .bold))
                             }
                             .foregroundColor(.black)
-                            .padding(.horizontal, 18)
-                            .frame(height: 48)
+                            .padding(.horizontal, 14)
+                            .frame(height: 38)
                             .background(Color(hex: "e9e6de"))
                             .cornerRadius(24)
                         }
@@ -648,25 +733,25 @@ struct DockView: View {
                                 Image(systemName: "arrow.up")
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundColor(.white)
-                                    .frame(width: 62, height: 62)
-                                    .background(Color.black).cornerRadius(31)
+                                    .frame(width: 46, height: 46)
+                                    .background(Color.black).cornerRadius(23)
                             }
                         } else if mode == 0 {
                             Button(action: startRecording) {
                                 Image(systemName: "mic.fill")
-                                    .font(.system(size: 24))
+                                    .font(.system(size: 19))
                                     .foregroundColor(.white)
-                                    .frame(width: 62, height: 62)
-                                    .background(Color.black).cornerRadius(31)
+                                    .frame(width: 46, height: 46)
+                                    .background(Color.black).cornerRadius(23)
                             }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 16)
-            .padding(.bottom, 14)
-            .glassSurface(radius: 34, tint: boxWhite, tintOpacity: 0.82)
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 10)
+            .glassSurface(radius: 28, tint: boxWhite, tintOpacity: 0.82)
             .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
         }
         .padding(.horizontal, 12)
