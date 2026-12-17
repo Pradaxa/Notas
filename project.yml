@@ -15,7 +15,13 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Sources/App
+      - path: Sources/App/NotasApp.swift
+      - path: Sources/App/Models.swift
+      - path: Sources/App/Store.swift
+      - path: Sources/App/AI.swift
+      - path: Sources/App/HomeView.swift
+      - path: Sources/App/DetailView.swift
+      - path: Sources/App/Info.plist
       - path: Resources/Assets.xcassets
     settings:
       base:
