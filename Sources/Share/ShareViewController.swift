@@ -2,13 +2,13 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Compartir -> Notas: guarda enlace/texto/foto/vídeo en la bandeja compartida.
-/// La IA clasifica al abrir la app; aquí no se pide clave ni se hace red.
+/// Al abrir Notas cae en la caja Anotar como borrador; nada se guarda hasta enviar.
 final class ShareViewController: UIViewController {
     private let label = UILabel()
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        label.text = "Guardando en Notas…"
+        label.text = "Pasando a Notas…"
         label.font = .preferredFont(forTextStyle: .headline)
         label.textAlignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -22,7 +22,7 @@ final class ShareViewController: UIViewController {
         Task { await collect() }
     }
     private func finish(ok: Bool) {
-        label.text = ok ? "Guardado en Notas ✓" : "No pude guardarlo"
+        label.text = ok ? "En la caja de Notas ✓" : "No pude guardarlo"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             if ok { self.extensionContext?.completeRequest(returningItems: nil) }
             else { self.extensionContext?.cancelRequest(withError: NSError(domain: "NotasShare", code: 1)) }

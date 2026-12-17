@@ -365,7 +365,9 @@ struct DockView: View {
     @StateObject private var recorder = VoiceRecorder()
 
     var canSend: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (mode == 0 && ai.attach != nil)
+        let t = mode == 0 ? ai.draftText : text
+        return !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (mode == 0 && (ai.attach != nil || ai.draftHasVideo))
     }
 
     var body: some View {
@@ -375,6 +377,19 @@ struct DockView: View {
                 Label("Buscar", systemImage: "magnifyingglass").tag(1)
             }
             .pickerStyle(.segmented)
+            if mode == 0 && ai.draftHasVideo {
+                HStack(spacing: 8) {
+                    Image(systemName: "video.fill")
+                    Text("Vídeo adjunto").font(.system(size: 14, weight: .medium))
+                    Spacer()
+                    Button(action: { ai.clearDraftVideo() }) {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .cornerRadius(16)
+            }
             if recorder.recording {
                 HStack(spacing: 12) {
                     Button(action: { recorder.stop(send: false) }) {
@@ -402,7 +417,7 @@ struct DockView: View {
                     HStack(alignment: .bottom, spacing: 2) {
                         if mode == 0 { photoButton }
                         TextField(mode == 0 ? "Escribe o dicta…" : "Busca con IA…",
-                                  text: $text, axis: .vertical)
+                                  text: mode == 0 ? $ai.draftText : $text, axis: .vertical)
                             .font(.system(size: 16))
                             .lineLimit(1...5)
                             .padding(.horizontal, 8).padding(.vertical, 14)
@@ -473,12 +488,13 @@ struct DockView: View {
     }
 
     func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        text = ""
         if mode == 1 {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            text = ""
             if !t.isEmpty { onSearch(t) }
         } else {
-            ai.submit(text: t)
+            // El borrador se limpia solo si la IA lo coloca bien.
+            ai.submit(text: ai.draftText)
         }
     }
     func startRecording() {

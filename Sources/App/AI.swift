@@ -96,6 +96,9 @@ final class AIController: ObservableObject {
     @Published var busy = false
     @Published var pillText = ""
     @Published var attach: UIImage? = nil
+    @Published var draftText = ""        // caja Anotar: lo compartido cae aquí, sin guardar
+    @Published var draftHasVideo = false
+    private var draftVideoData: Data? = nil
     private var attachData: Data? = nil
     private var sharedImageData: Data? = nil
     private var sharedVideoData: Data? = nil
@@ -109,10 +112,11 @@ final class AIController: ObservableObject {
         attachData = Store.shrink(image, maxSide: 1280)
     }
     func clearAttach() { attach = nil; attachData = nil }
+    func clearDraftVideo() { draftVideoData = nil; draftHasVideo = false }
 
     func submit(text: String, audio: (mime: String, b64: String)? = nil) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty && audio == nil && attach == nil { return }
+        if t.isEmpty && audio == nil && attach == nil && draftVideoData == nil { return }
         if Keychain.geminiKey().isEmpty {
             store.showToast("Falta tu clave de Gemini, ponla en Ajustes")
             return
@@ -130,15 +134,21 @@ final class AIController: ObservableObject {
                     parts.append(["inline_data": ["mime_type": "image/jpeg", "data": data.base64EncodedString()]])
                 }
                 if !t.isEmpty { parts.append(["text": t]) }
-                if parts.isEmpty { parts.append(["text": "Guarda esta foto donde encaje."]) }
+                if draftVideoData != nil {
+                    parts.append(["text": "Hay un vídeo adjunto: irá a la nota que elijas, que debe ser tipo note."])
+                }
+                if parts.isEmpty { parts.append(["text": "Guarda esto donde encaje."]) }
                 let res = try await Gemini.call(
                     parts: parts,
                     system: Prompts.system(date: Store.todayES, ctx: store.ctxJSON()))
                 if let ask = res["ask"] as? String, !ask.isEmpty {
                     pillText = ask
                     try? await Task.sleep(nanoseconds: 4_000_000_000)
-                } else if applyActions(res) {
+                } else if applyActionsWithDraftVideo(res) {
                     clearAttach()
+                    clearDraftVideo()
+                    draftText = ""
+                    processSharedInbox()   // si había más compartidos en cola, siguiente al borrador
                 } else {
                     store.showToast("No supe dónde ponerlo, prueba otra vez")
                 }
@@ -154,6 +164,12 @@ final class AIController: ObservableObject {
         }
     }
 
+    private func applyActionsWithDraftVideo(_ res: [String: Any]) -> Bool {
+        sharedVideoData = draftVideoData
+        let ok = applyActions(res)
+        sharedVideoData = nil
+        return ok
+    }
     private func mkCard(_ nc: [String: Any]) -> Card {
         store.makeCard(title: (nc["title"] as? String) ?? "Nueva",
                        icon: nc["icon"] as? String,
@@ -259,58 +275,27 @@ final class AIController: ObservableObject {
     }
 
 
-    /// Al abrir la app: clasifica lo compartido con Gemini; sin clave o si falla, nota nueva a mano.
+    /// Al abrir la app: lo compartido NO se guarda solo. Cae en la caja Anotar
+    /// como borrador (texto/enlace + foto/vídeo adjunto visible); Adrian añade
+    /// lo que quiera y solo al enviar la IA lo coloca.
     func processSharedInbox() {
         guard !processingShared else { return }
-        let pending = SharedInbox.pending()
-        if pending.isEmpty { return }
+        // No pisar un borrador que ya esté escribiendo.
+        guard draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              attach == nil, draftVideoData == nil else { return }
+        guard let entry = SharedInbox.pending().first else { return }
         processingShared = true
-        Task {
-            for entry in pending {
-                let ok = await importShared(entry.item, imageData: entry.imageData, videoData: entry.videoData)
-                if ok { SharedInbox.remove(entry.item) }
-            }
-            processingShared = false
-        }
-    }
-    private func importShared(_ item: SharedItem, imageData: Data?, videoData: Data?) async -> Bool {
-        if Keychain.geminiKey().isEmpty { manualShared(item, imageData: imageData, videoData: videoData); return true }
-        busy = true; pillText = "Colocando lo compartido…"
-        defer { busy = false; pillText = "" }
-        var desc = "El usuario ha compartido esto a Notas desde otra app. Clasifícalo: mételo en la nota existente que encaje o crea una nueva con color e icono según tema."
-        if let t = item.title, !t.isEmpty { desc += "\nTítulo: " + t }
-        if let t = item.text, !t.isEmpty { desc += "\nTexto: " + t }
-        if let u = item.url { desc += "\nEnlace exacto, inclúyelo tal cual como item: " + u }
-        if imageData != nil { desc += "\nHay foto adjunta: pon \"image\":true en la acción add y la foto irá a esa nota." }
-        if videoData != nil { desc += "\nHay vídeo adjunto: irá a la nota que elijas, que debe ser tipo note." }
-        var parts: [[String: Any]] = [["text": desc]]
-        if let imageData, let img = UIImage(data: imageData), let small = Store.shrink(img, maxSide: 1280) {
-            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": small.base64EncodedString()]])
-        }
-        do {
-            let res = try await Gemini.call(parts: parts,
-                system: Prompts.system(date: Store.todayES, ctx: store.ctxJSON()))
-            sharedImageData = imageData; sharedVideoData = videoData
-            let applied = applyActions(res)
-            sharedImageData = nil; sharedVideoData = nil
-            if applied { return true }
-        } catch { sharedImageData = nil; sharedVideoData = nil }
-        manualShared(item, imageData: imageData, videoData: videoData)
-        return true
-    }
-    private func manualShared(_ item: SharedItem, imageData: Data?, videoData: Data?) {
-        let title = item.title ?? item.text.map { String($0.prefix(30)) }
-            ?? item.url.map { Txt.domain($0) } ?? (videoData != nil ? "Vídeo" : "Compartido")
-        let card = store.makeCard(title: title, icon: videoData != nil ? "video.fill" : "link",
-                                  color: nil, size: "sq", kind: "note")
-        if let t = item.text, !t.isEmpty { store.addBlock(cardId: card.id, block: Block(type: "text", text: t)) }
-        if let u = item.url {
-            store.addBlock(cardId: card.id, block: Block(type: Txt.isVideoURL(u) ? "video" : "link",
-                                                         url: Txt.fixURL(u), title: item.title))
-        }
-        if let imageData, let img = UIImage(data: imageData) { _ = store.addPhoto(cardId: card.id, image: img) }
-        if let videoData { _ = store.addVideoFile(cardId: card.id, data: videoData) }
-        store.showToast("Compartido guardado en Notas")
+        let item = entry.item
+        var lines: [String] = []
+        if let t = item.title, !t.isEmpty { lines.append(t) }
+        if let t = item.text, !t.isEmpty, t != item.title { lines.append(t) }
+        if let u = item.url { lines.append(u) }
+        draftText = lines.joined(separator: "\n")
+        if let d = entry.imageData, let img = UIImage(data: d) { setAttach(img) }
+        if let v = entry.videoData { draftVideoData = v; draftHasVideo = true }
+        SharedInbox.remove(item)
+        store.showToast("Compartido en la caja: revísalo y envía")
+        processingShared = false
     }
 
     func aiSearch(_ q: String) async throws -> SearchResult {
