@@ -37,3 +37,30 @@ workflows:
           ls -lh Notas.ipa
     artifacts:
       - Notas.ipa
+
+  notas-prueba:
+    name: Notas prueba simulador capturas
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generar proyecto
+        script: |
+          brew install xcodegen
+          xcodegen
+      - name: Test UI en simulador iPhone
+        script: |
+          SIM=$(xcrun simctl list devices available | grep -E "iPhone 1[567]" | head -1 | sed -E 's/.*\(([0-9A-F-]+)\).*/\1/')
+          echo "Simulador $SIM"
+          xcodebuild test -project Notas.xcodeproj -scheme Notas \
+            -destination "platform=iOS Simulator,id=$SIM" \
+            -resultBundlePath TestResults.xcresult CODE_SIGNING_ALLOWED=NO
+      - name: Exportar capturas
+        script: |
+          mkdir -p capturas
+          xcrun xcresulttool export attachments --path TestResults.xcresult --output-path capturas || true
+          ls -R capturas
+    artifacts:
+      - capturas/**
+      - TestResults.xcresult

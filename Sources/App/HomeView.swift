@@ -219,6 +219,7 @@ struct HomeView: View {
                         .frame(width: 44, height: 44)
                         .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
+                .accessibilityIdentifier("menu")
                 Spacer()
                 Button(action: {
                     let c = store.makeCard(title: "Nueva", icon: "note.text", color: nil, size: "sq", kind: "list")
@@ -371,7 +372,7 @@ struct CardCell: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
-                .glassSurface(radius: 24, tint: Palette.bg(card.color, dark: dark), tintOpacity: 0.85)
+                .glassSurface(radius: 24, tint: Palette.bg(card.color, dark: dark), tintOpacity: 0.55)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     CardIcon(card: card)
@@ -722,7 +723,7 @@ struct DockView: View {
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 56, height: 56)
-                                .glassSurface(radius: 28, tint: .black, tintOpacity: 0.82)
+                                .glassSurface(radius: 28, tint: .black, tintOpacity: 0.62)
                         }
                     } else {
                         if mode == 0 { photoButton }
@@ -748,7 +749,7 @@ struct DockView: View {
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundColor(.white)
                                     .frame(width: 46, height: 46)
-                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.82)
+                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.62)
                             }
                         } else if mode == 0 {
                             Button(action: startRecording) {
@@ -756,7 +757,7 @@ struct DockView: View {
                                     .font(.system(size: 19))
                                     .foregroundColor(.white)
                                     .frame(width: 46, height: 46)
-                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.82)
+                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.62)
                             }
                         }
                     }
@@ -765,7 +766,7 @@ struct DockView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
             .padding(.bottom, 10)
-            .glassSurface(radius: 28, tint: boxWhite, tintOpacity: 0.82)
+            .glassSurface(radius: 28, tint: boxWhite, tintOpacity: 0.62)
             .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
         }
         .padding(.horizontal, 12)

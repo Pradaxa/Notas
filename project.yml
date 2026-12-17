@@ -55,3 +55,25 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Entitlements/Share.entitlements
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
+
+  NotasUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Sources/UITests/NotasUITests.swift
+    dependencies:
+      - target: Notas
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pradaxa.notas.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  Notas:
+    build:
+      targets:
+        Notas: all
+        NotasUITests: [test]
+    test:
+      targets:
+        - NotasUITests
