@@ -24,12 +24,6 @@
 	<true/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	<key>UIAppFonts</key>
-	<array>
-		<string>Jost-Medium.ttf</string>
-		<string>Jost-BoldItalic.ttf</string>
-		<string>HankenGrotesk.ttf</string>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
@@ -46,12 +40,8 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Notas usa el micrófono para que dictes notas por voz.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>Notas usa la cámara para que adjuntes fotos.</string>
+	<string>Notas usa el micrófono para que dictes notas por voz a la IA.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Notas usa tus fotos para que adjuntes imágenes.</string>
-	<key>NSFaceIDUsageDescription</key>
-	<string>Notas usa Face ID para desbloquear las notas que protejas.</string>
+	<string>Notas usa tus fotos y vídeos para adjuntarlos a tus notas.</string>
 </dict>
 </plist>
