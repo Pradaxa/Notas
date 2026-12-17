@@ -318,7 +318,9 @@ final class NotasUITests: XCTestCase {
         send.tap()
         let delete = app.buttons["Borrar nota"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
-        app.buttons["Cancelar"].tap()
+        let cancel = app.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Cancelar", "Cancel"])).firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
         XCTAssertTrue(destination.exists)
         send.tap()
         XCTAssertTrue(delete.waitForExistence(timeout: 5))

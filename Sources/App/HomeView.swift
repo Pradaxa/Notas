@@ -100,7 +100,6 @@ struct HomeView: View {
     @State private var drawerSession = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var keyboardOpen = false
-    @State private var composerFrame: CGRect = .null
     @State private var pendingDraftId: String?
     @State private var drawerReordering = false
     @State private var resizingId: String? = nil
@@ -154,6 +153,7 @@ struct HomeView: View {
                         .scrollDismissesKeyboard(.never)
                         .scrollDisabled(editing)
                         .accessibilityIdentifier("home-scroll")
+                        .simultaneousGesture(TapGesture().onEnded { dismissHomeKeyboard() })
                     }
                     VStack(spacing: 2) {
                         Spacer()
@@ -165,11 +165,6 @@ struct HomeView: View {
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
                         DockView(keyboardOpen: $keyboardOpen) { q in searchQuery = q }
-                            .background {
-                                GeometryReader { proxy in
-                                    Color.clear.preference(key: ComposerFrame.self, value: proxy.frame(in: .global))
-                                }
-                            }
                     }
                     topBar
                 }
@@ -195,8 +190,6 @@ struct HomeView: View {
                 closeBoundary: menuOpen && openId == nil ? drawerWidth : nil,
                 canCloseByDrag: !drawerReordering,
                 headerBottom: geo.frame(in: .global).minY + 48,
-                dismissOutside: keyboardOpen && openId == nil && editId == nil && searchQuery == nil && !settingsOpen
-                    && !composerFrame.isNull ? composerFrame : nil,
                 close: { setMenu(false) }
             ) { progress, finished in
                 if let completed = finished {
@@ -207,7 +200,6 @@ struct HomeView: View {
                 }
             })
         }
-        .onPreferenceChange(ComposerFrame.self) { composerFrame = $0 }
         .sheet(item: Binding(get: { openId.map { SheetId(id: $0) } }, set: { openId = $0?.id }), onDismiss: {
             if let id = pendingDraftId { store.discardEmptyDraft(id: id) }
             pendingDraftId = nil
@@ -224,9 +216,9 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $settingsOpen) { SettingsView() }
-        .confirmationDialog(ai.noteChange?.title ?? "Cambiar notas", isPresented: Binding(
+        .alert(ai.noteChange?.title ?? "Cambiar notas", isPresented: Binding(
             get: { ai.noteChange != nil }, set: { if !$0 { ai.cancelNoteChange() } }
-        ), titleVisibility: .visible, presenting: ai.noteChange) { change in
+        ), presenting: ai.noteChange) { change in
             Button(change.actionLabel, role: change.isDeletion ? .destructive : nil) { ai.confirmNoteChange(change) }
             Button("Cancelar", role: .cancel) { ai.cancelNoteChange() }
         } message: { change in
@@ -236,6 +228,12 @@ struct HomeView: View {
             if menuOpen { setMenu(false) }
         }
 
+    }
+
+    private func dismissHomeKeyboard() {
+        guard keyboardOpen else { return }
+        keyboardOpen = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private var homeBackground: Color { Color(hex: dark ? "1c1410" : "ede0d1") }
@@ -290,7 +288,7 @@ struct HomeView: View {
         .foregroundColor(editing ? .white : Color(uiColor: .label))
         .padding(.horizontal, 12)
         .frame(height: 54)
-        .background { Color.clear.contentShape(Rectangle()).onTapGesture {} }
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture { dismissHomeKeyboard() } }
     }
 
     private var doneButton: some View {
@@ -746,11 +744,6 @@ struct NotesDrawer: View {
 
 }
 
-private struct ComposerFrame: PreferenceKey {
-    static let defaultValue: CGRect = .null
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) { value = nextValue() }
-}
-
 private struct DrawerRowBounds: PreferenceKey {
     static var defaultValue: [String: CGRect] { [:] }
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
@@ -790,7 +783,6 @@ struct EdgePanView: UIViewRepresentable {
     let closeBoundary: CGFloat?
     let canCloseByDrag: Bool
     let headerBottom: CGFloat
-    let dismissOutside: CGRect?
     let close: () -> Void
     var onPan: (CGFloat, Bool?) -> Void
 
@@ -804,10 +796,8 @@ struct EdgePanView: UIViewRepresentable {
         view.pan.isEnabled = canOpen
         view.closeTap.isEnabled = closeBoundary != nil
         view.closePan.isEnabled = closeBoundary != nil && canCloseByDrag
-        view.keyboardTap.isEnabled = dismissOutside != nil
         view.closeBoundary = closeBoundary
         view.headerBottom = headerBottom
-        view.dismissOutside = dismissOutside
         view.onClose = close
         view.onPan = onPan
     }
@@ -818,17 +808,10 @@ struct EdgePanView: UIViewRepresentable {
         var onPan: ((CGFloat, Bool?) -> Void)?
         var closeBoundary: CGFloat?
         var headerBottom: CGFloat = 0
-        var dismissOutside: CGRect?
         var onClose: (() -> Void)?
         lazy var closeTap: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
             tap.delegate = self
-            return tap
-        }()
-        lazy var keyboardTap: UITapGestureRecognizer = {
-            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
-            tap.delegate = self
-            tap.cancelsTouchesInView = false
             return tap
         }()
         private weak var currentWindow: UIWindow?
@@ -844,7 +827,7 @@ struct EdgePanView: UIViewRepresentable {
             pan.maximumNumberOfTouches = 1
             return pan
         }()
-        var gestures: [UIGestureRecognizer] { [pan, closeTap, closePan, keyboardTap] }
+        var gestures: [UIGestureRecognizer] { [pan, closeTap, closePan] }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -862,10 +845,6 @@ struct EdgePanView: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             let point = touch.location(in: currentWindow)
-            if gestureRecognizer === keyboardTap {
-                guard let dismissOutside else { return false }
-                return !dismissOutside.contains(point)
-            }
             if gestureRecognizer === closeTap {
                 guard let closeBoundary else { return false }
                 return point.x >= closeBoundary
@@ -878,21 +857,15 @@ struct EdgePanView: UIViewRepresentable {
             return true
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            gestureRecognizer === keyboardTap || otherGestureRecognizer === keyboardTap
-        }
-
         override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === closeTap || gestureRecognizer === keyboardTap { return true }
+            if gestureRecognizer === closeTap { return true }
             guard let drag = gestureRecognizer as? UIPanGestureRecognizer else { return false }
             let velocity = drag.velocity(in: drag.view)
             return (drag === closePan ? -velocity.x : velocity.x) > abs(velocity.y) * 1.25
         }
 
         @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
-            if recognizer === keyboardTap { currentWindow?.endEditing(true) }
-            else { onClose?() }
+            onClose?()
         }
 
         @objc private func handle(_ recognizer: UIPanGestureRecognizer) {
