@@ -1029,24 +1029,61 @@ struct ExportFile: FileDocument {
     }
 }
 
-// Interruptor sol/luna como el del Mapa (.tswitch 60x36)
+// Interruptor sol/luna de Xulia, copia exacta del Mapa (.tswitch 60x36):
+// cielo con nube -> noche con estrellas, sol amarillo -> luna creciente.
 struct SunMoonSwitch: View {
     @Binding var dark: Bool
     var body: some View {
         Button(action: {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { dark.toggle() }
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) { dark.toggle() }
         }) {
-            ZStack(alignment: dark ? .trailing : .leading) {
+            ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(dark ? Color(hex: "2b2118") : Color(hex: "e9e6de"))
+                    .fill(LinearGradient(colors: dark ? [Color(hex: "1a2836"), Color(hex: "0b1320")]
+                                                      : [Color(hex: "7cbde6"), Color(hex: "c9e7f7")],
+                                         startPoint: .top, endPoint: .bottom))
                     .frame(width: 60, height: 36)
-                Image(systemName: dark ? "moon.fill" : "sun.max.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(dark ? Color(hex: "f7f5ef") : Color(hex: "8a6d1f"))
-                    .frame(width: 30, height: 30)
-                    .background(Circle().fill(dark ? Color(hex: "4a3826") : Color.white))
-                    .padding(3)
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                // Nube (claro) / estrellas (oscuro)
+                if dark {
+                    ForEach([(14.0, 8.0, 2.5), (24.0, 17.0, 2.0), (32.0, 24.0, 1.8),
+                             (9.0, 21.0, 1.6), (40.0, 10.0, 1.8)], id: \.0) { x, y, d in
+                        Circle().fill(Color.white.opacity(0.9)).frame(width: d, height: d)
+                            .position(x: x, y: y)
+                    }
+                    .frame(width: 60, height: 36)
+                    .transition(.opacity.combined(with: .scale(scale: 0.4)))
+                } else {
+                    ZStack {
+                        Capsule().fill(Color.white.opacity(0.95)).frame(width: 17, height: 11)
+                        Capsule().fill(Color.white.opacity(0.9)).frame(width: 12, height: 9)
+                            .offset(x: 9, y: 5)
+                    }
+                    .position(x: 17, y: 14)
+                    .frame(width: 60, height: 36)
+                    .transition(.opacity.combined(with: .offset(x: 20)))
+                }
+                // Sol -> luna
+                ZStack {
+                    Circle()
+                        .fill(RadialGradient(colors: dark ? [Color(hex: "f7fafc"), Color(hex: "e2e8ef"), Color(hex: "c2ccd7")]
+                                                          : [Color(hex: "ffedad"), Color(hex: "ffd76e"), Color(hex: "f2b73c")],
+                                             center: UnitPoint(x: 0.38, y: 0.35),
+                                             startRadius: 2, endRadius: 18))
+                        .frame(width: 30, height: 30)
+                        .shadow(color: dark ? Color(hex: "b9cde6").opacity(0.5) : Color(hex: "ffcd50").opacity(0.65),
+                                radius: 6, y: 2)
+                    if dark {
+                        Circle().fill(Color(hex: "16222e")).frame(width: 24, height: 24)
+                            .offset(x: 9, y: -4)
+                            .transition(.scale(scale: 0.2).combined(with: .opacity))
+                    }
+                }
+                .clipShape(Circle())
+                .offset(x: dark ? 27 : 3)
             }
+            .frame(width: 60, height: 36)
+            .clipShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(dark ? "Modo oscuro" : "Modo claro")

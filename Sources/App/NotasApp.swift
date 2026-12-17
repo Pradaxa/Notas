@@ -17,9 +17,18 @@ struct NotasApp: App {
     var body: some Scene {
         WindowGroup {
             HomeView()
+                .animation(.easeInOut(duration: 0.55), value: appearance)
                 .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
                 .environmentObject(store)
                 .environmentObject(ai)
+                .onChange(of: appearance) { _ in
+                    // Fundido suave de toda la app al cambiar claro/oscuro.
+                    if let w = UIApplication.shared.connectedScenes
+                        .compactMap({ $0 as? UIWindowScene }).first?.windows.first {
+                        UIView.transition(with: w, duration: 0.55,
+                                          options: [.transitionCrossDissolve, .allowAnimatedContent]) {}
+                    }
+                }
                 .onAppear { ai.processSharedInbox() }
                 .onOpenURL { ai.handleShareURL($0) }
                 .onReceive(NotificationCenter.default.publisher(
