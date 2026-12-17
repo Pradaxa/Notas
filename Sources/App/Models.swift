@@ -1,110 +1,77 @@
-import Foundation
+import SwiftUI
 
 struct SubItem: Codable, Identifiable, Equatable {
-    var id: String = Uid.make()
+    var id = UUID().uuidString
     var text: String
-    var done: Bool = false
+    var done = false
 }
 
 struct Item: Codable, Identifiable, Equatable {
-    var id: String = Uid.make()
+    var id = UUID().uuidString
     var text: String
-    var done: Bool = false
-    var doneAt: Double? = nil
+    var done = false
     var sub: [SubItem] = []
-    var repeatKind: String? = nil
-
-    enum CodingKeys: String, CodingKey { case id, text, done, doneAt, sub, repeatKind = "repeat" }
-
-    init(id: String = Uid.make(), text: String, done: Bool = false, doneAt: Double? = nil, sub: [SubItem] = [], repeatKind: String? = nil) {
-        self.id = id; self.text = text; self.done = done; self.doneAt = doneAt; self.sub = sub; self.repeatKind = repeatKind
-    }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(String.self, forKey: .id)) ?? Uid.make()
-        text = (try? c.decode(String.self, forKey: .text)) ?? ""
-        done = (try? c.decode(Bool.self, forKey: .done)) ?? false
-        doneAt = try? c.decode(Double.self, forKey: .doneAt)
-        sub = (try? c.decode([SubItem].self, forKey: .sub)) ?? []
-        repeatKind = try? c.decode(String.self, forKey: .repeatKind)
-    }
 }
 
 struct Block: Codable, Identifiable, Equatable {
-    var id: String = Uid.make()
+    var id = UUID().uuidString
     var type: String            // text | image | link | video
     var text: String? = nil
-    var img: String? = nil
+    var file: String? = nil     // id de foto o vídeo guardado
     var url: String? = nil
     var title: String? = nil
-    var desc: String? = nil
 }
 
 struct Card: Codable, Identifiable, Equatable {
-    var id: String = Uid.make()
+    var id = UUID().uuidString
     var title: String
-    var emoji: String
-    var icon: String? = nil   // SF Symbol; nil = usar emoji (datos antiguos)
-    var color: String
-    var size: String            // sq | wide | tall
-    var kind: String            // list | note
+    var icon: String = "note.text"   // SF Symbol, lo pone la IA y se puede editar
+    var color: String = "sky"
+    var size: String = "sq"          // sq 1x1 | wide 2x1 | tall 1x2
+    var kind: String = "list"        // list | note
     var items: [Item] = []
     var blocks: [Block] = []
-    var locked: Bool = false
-
-    init(id: String = Uid.make(), title: String, emoji: String, color: String, size: String, kind: String, items: [Item] = [], blocks: [Block] = [], locked: Bool = false, icon: String? = nil) {
-        self.id = id; self.title = title; self.emoji = emoji; self.icon = icon; self.color = color; self.size = size; self.kind = kind; self.items = items; self.blocks = blocks; self.locked = locked
-    }
-
-    enum CodingKeys: String, CodingKey { case id, title, emoji, icon, color, size, kind, items, blocks, locked }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = (try? c.decode(String.self, forKey: .id)) ?? Uid.make()
-        title = (try? c.decode(String.self, forKey: .title)) ?? "Sin título"
-        emoji = (try? c.decode(String.self, forKey: .emoji)) ?? "📝"
-        icon = try? c.decode(String.self, forKey: .icon)
-        color = (try? c.decode(String.self, forKey: .color)) ?? "peach"
-        size = (try? c.decode(String.self, forKey: .size)) ?? "sq"
-        kind = (try? c.decode(String.self, forKey: .kind)) ?? "list"
-        items = (try? c.decode([Item].self, forKey: .items)) ?? []
-        blocks = (try? c.decode([Block].self, forKey: .blocks)) ?? []
-        locked = (try? c.decode(Bool.self, forKey: .locked)) ?? false
-    }
-
     var isNote: Bool { kind == "note" }
     var openCount: Int { items.filter { !$0.done }.count }
 }
 
-struct AppData: Codable {
-    var cards: [Card]
-}
-
-enum Uid {
-    static func make() -> String {
-        let chars = Array("abcdefghijklmnopqrstuvwxyz0123456789")
-        var s = ""
-        for _ in 0..<9 { s.append(chars[Int.random(in: 0..<chars.count)]) }
-        return s
-    }
-}
-
 enum Palette {
-    // clave: [claro, oscuro, acento] en hex
+    // clave: [fondo claro, fondo oscuro, acento]
     static let colors: [String: [String]] = [
         "peach": ["ffe8cc", "3d2c17", "ff9500"],
-        "rose": ["ffd9dc", "3d2025", "ff3b30"],
-        "mint": ["d3f2dc", "1e3527", "34c759"],
-        "sky": ["d6eaff", "1d3049", "007aff"],
+        "rose":  ["ffd9dc", "3d2025", "ff3b30"],
+        "mint":  ["d3f2dc", "1e3527", "34c759"],
+        "sky":   ["d6eaff", "1d3049", "007aff"],
         "lilac": ["e6dcff", "2e2647", "af52de"],
-        "lemon": ["fff3b8", "3a3517", "ffcc00"],
-        "sand": ["ece7df", "33302b", "8e8e93"],
+        "lemon": ["fff3b8", "3a3517", "e6b800"],
+        "sand":  ["ece7df", "33302b", "8e8e93"],
         "coral": ["ffdccb", "3d271c", "ff6b35"]
     ]
     static let keys = ["peach", "rose", "mint", "sky", "lilac", "lemon", "sand", "coral"]
-    static let icons = ["sun.max.fill","cart.fill","house.fill","briefcase.fill","note.text","target","book.fill","lightbulb.fill","receipt.fill","gift.fill","airplane","fork.knife","dumbbell.fill","pawprint.fill","leaf.fill","eurosign.circle.fill","phone.fill","film.fill","sparkles","heart.fill","cross.case.fill","wrench.and.screwdriver.fill","graduationcap.fill","music.note","camera.fill","video.fill","link","star.fill","calendar","person.2.fill","baby.carriage.fill","cart.badge.plus","flame.fill"]
-    static let emojis = ["☀️", "🛒", "🧭", "💼", "📝", "🏠", "🎯", "📚", "💡", "🧾", "🎁", "✈️", "🍽️", "💪", "🐶", "🌱", "💶", "📞", "🎬", "🧹"]
+    static let icons = ["sun.max.fill", "cart.fill", "house.fill", "briefcase.fill", "note.text",
+                        "target", "book.fill", "lightbulb.fill", "receipt.fill", "gift.fill",
+                        "airplane", "fork.knife", "dumbbell.fill", "pawprint.fill", "leaf.fill",
+                        "eurosign.circle.fill", "phone.fill", "film.fill", "heart.fill", "cross.case.fill",
+                        "wrench.and.screwdriver.fill", "graduationcap.fill", "music.note", "camera.fill",
+                        "video.fill", "link", "star.fill", "calendar", "person.2.fill", "baby.carriage.fill",
+                        "flame.fill", "sparkles"]
+    static func bg(_ key: String, dark: Bool) -> Color {
+        let c = colors[key] ?? colors["sky"]!
+        return Color(hex: dark ? c[1] : c[0])
+    }
+    static func accent(_ key: String) -> Color {
+        Color(hex: (colors[key] ?? colors["sky"]!)[2])
+    }
+}
+
+extension Color {
+    init(hex: String) {
+        var v: UInt64 = 0
+        Scanner(string: hex).scanHexInt64(&v)
+        self.init(red: Double((v >> 16) & 0xff) / 255,
+                  green: Double((v >> 8) & 0xff) / 255,
+                  blue: Double(v & 0xff) / 255)
+    }
 }
 
 enum Txt {
@@ -128,11 +95,8 @@ enum Txt {
     }
     static func isVideoURL(_ t: String) -> Bool {
         let l = t.lowercased()
-        return l.contains("youtube.com") || l.contains("youtu.be") || l.contains("vimeo.com") || l.contains("tiktok.com") || l.hasSuffix(".mp4") || l.hasSuffix(".mov") || l.contains(".mp4?") || l.contains(".mov?")
-    }
-    static func firstEmoji(_ s: String, fallback: String = "📝") -> String {
-        let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let g = trimmed.first(where: { !$0.isWhitespace }) else { return fallback }
-        return String(g)
+        return l.contains("youtube.com") || l.contains("youtu.be") || l.contains("vimeo.com")
+            || l.contains("tiktok.com") || l.hasSuffix(".mp4") || l.hasSuffix(".mov")
+            || l.contains(".mp4?") || l.contains(".mov?")
     }
 }
