@@ -16,7 +16,8 @@ struct CardIcon: View {
 }
 
 
-// Liquid Glass con fallback: cristal real en iOS 26, material translúcido antes.
+// Liquid Glass nativo iOS 26 (glassEffect interactivo, forma recortada),
+// material translúcido en anteriores. Sin fondo cuadrado.
 struct GlassSurface: ViewModifier {
     var radius: CGFloat = 24
     var tint: Color = .white
@@ -24,26 +25,15 @@ struct GlassSurface: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .background(tint.opacity(tintOpacity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .glassEffect(.regular.tint(tint.opacity(0.25)), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                lineWidth: 1)
-                )
+                .glassEffect(.regular.tint(tint.opacity(tintOpacity)).interactive(),
+                             in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         } else {
             content
-                .background(.ultraThinMaterial)
-                .background(tint.opacity(tintOpacity))
+                .background(tint.opacity(tintOpacity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .stroke(LinearGradient(colors: [.white.opacity(0.65), .white.opacity(0.08)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                lineWidth: 1)
-                )
+                .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(Color.white.opacity(0.35), lineWidth: 0.8))
         }
     }
 }
@@ -228,7 +218,7 @@ struct HomeView: View {
                 Button(action: { withAnimation(.spring(response: 0.4, dampingFraction: 0.88)) { menuOpen = true } }) {
                     Image(systemName: "line.3.horizontal").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
-                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
                 Spacer()
                 Button(action: {
@@ -237,12 +227,12 @@ struct HomeView: View {
                 }) {
                     Image(systemName: "plus").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
-                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
                 Button(action: { settingsOpen = true }) {
                     Image(systemName: "gearshape").font(.system(size: 20, weight: .semibold))
                         .frame(width: 44, height: 44)
-                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.28)
+                        .glassSurface(radius: 22, tint: .white, tintOpacity: 0.12)
                 }
             }
         }
@@ -381,15 +371,8 @@ struct CardCell: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Palette.bg(card.color, dark: dark).opacity(0.78))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.1)],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                                lineWidth: 1)
-                )
+            Color.clear
+                .glassSurface(radius: 24, tint: Palette.bg(card.color, dark: dark), tintOpacity: 0.85)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
                     CardIcon(card: card)

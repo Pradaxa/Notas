@@ -316,14 +316,73 @@ extension Store {
     }
     @discardableResult
     func importData(_ data: Data) -> Bool {
-        guard let doc = try? JSONDecoder().decode(ExportDoc.self, from: data) else { return false }
-        for (id, b64) in doc.media {
+        if let doc = try? JSONDecoder().decode(ExportDoc.self, from: data) {
+            return applyImport(cards: doc.cards, media: doc.media)
+        }
+        // Formato viejo v2: {app, v, exportado, cards:[{emoji,...}], images:{id:b64}}
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawCards = obj["cards"] as? [[String: Any]] else { return false }
+        let images = obj["images"] as? [String: String] ?? [:]
+        let emojiIcon: [String: String] = [
+            "☀️": "sun.max.fill", "🌞": "sun.max.fill", "🛒": "cart.fill", "🏠": "house.fill",
+            "💼": "briefcase.fill", "📝": "note.text", "🎯": "target", "📚": "book.fill",
+            "💡": "lightbulb.fill", "🧾": "receipt.fill", "🎁": "gift.fill", "✈️": "airplane",
+            "🍽️": "fork.knife", "🏋️": "dumbbell.fill", "🐾": "pawprint.fill", "🌿": "leaf.fill",
+            "💶": "eurosign.circle.fill", "📞": "phone.fill", "🎬": "film.fill", "❤️": "heart.fill",
+            "🏥": "cross.case.fill", "🔧": "wrench.and.screwdriver.fill", "🎓": "graduationcap.fill",
+            "🎵": "music.note", "📷": "camera.fill", "🎥": "video.fill", "🔗": "link",
+            "⭐": "star.fill", "📅": "calendar", "👶": "baby.carriage.fill", "🔥": "flame.fill",
+            "✨": "sparkles", "🍼": "baby.carriage.fill", "💊": "cross.case.fill", "🚗": "car.fill"
+        ]
+        var cards: [Card] = []
+        for rc in rawCards {
+            var card = Card(title: rc["title"] as? String ?? "Sin título")
+            if let id = rc["id"] as? String { card.id = id }
+            let emoji = rc["emoji"] as? String ?? ""
+            card.icon = emojiIcon[emoji] ?? (Palette.icons.contains(rc["icon"] as? String ?? "") ? (rc["icon"] as? String)! : "note.text")
+            if let c = rc["color"] as? String, Palette.keys.contains(c) { card.color = c }
+            if let z = rc["size"] as? String, ["sq", "wide", "tall"].contains(z) { card.size = z }
+            if let k = rc["kind"] as? String, ["list", "note"].contains(k) { card.kind = k }
+            if let items = rc["items"] as? [[String: Any]] {
+                card.items = items.compactMap { ri in
+                    guard let text = ri["text"] as? String else { return nil }
+                    var item = Item(text: text, done: ri["done"] as? Bool ?? false)
+                    if let id = ri["id"] as? String { item.id = id }
+                    if let subs = ri["sub"] as? [[String: Any]] {
+                        item.sub = subs.compactMap { rs in
+                            guard let st = rs["text"] as? String else { return nil }
+                            return SubItem(text: st, done: rs["done"] as? Bool ?? false)
+                        }
+                    }
+                    return item
+                }
+            }
+            if let blocks = rc["blocks"] as? [[String: Any]] {
+                card.blocks = blocks.compactMap { rb in
+                    guard let type = rb["type"] as? String else { return nil }
+                    var b = Block(type: type, text: rb["text"] as? String,
+                                  file: rb["file"] as? String ?? rb["image"] as? String,
+                                  url: rb["url"] as? String, title: rb["title"] as? String)
+                    if let id = rb["id"] as? String { b.id = id }
+                    return b
+                }
+            }
+            if card.blocks.isEmpty, let text = rc["text"] as? String, !text.isEmpty {
+                card.kind = "note"; card.blocks = [Block(type: "text", text: text)]
+            }
+            cards.append(card)
+        }
+        guard !cards.isEmpty else { return false }
+        return applyImport(cards: cards, media: images)
+    }
+    private func applyImport(cards newCards: [Card], media: [String: String]) -> Bool {
+        for (id, b64) in media {
             guard let d = Data(base64Encoded: b64) else { continue }
-            let isVideo = doc.cards.contains { $0.blocks.contains { $0.file == id && $0.type == "video" } }
+            let isVideo = newCards.contains { $0.blocks.contains { $0.file == id && $0.type == "video" } }
             try? d.write(to: isVideo ? videoURL(id) : imageURL(id), options: .atomic)
         }
         let before = snapshot()
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = doc.cards }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { cards = newCards }
         save()
         undoSnapshot = before
         showToast("Notas importadas")
