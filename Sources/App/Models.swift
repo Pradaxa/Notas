@@ -33,7 +33,7 @@ struct Item: Codable, Identifiable, Equatable {
 
 struct Block: Codable, Identifiable, Equatable {
     var id: String = Uid.make()
-    var type: String            // text | image | link
+    var type: String            // text | image | link | video
     var text: String? = nil
     var img: String? = nil
     var url: String? = nil
@@ -45,6 +45,7 @@ struct Card: Codable, Identifiable, Equatable {
     var id: String = Uid.make()
     var title: String
     var emoji: String
+    var icon: String? = nil   // SF Symbol; nil = usar emoji (datos antiguos)
     var color: String
     var size: String            // sq | wide | tall
     var kind: String            // list | note
@@ -52,17 +53,18 @@ struct Card: Codable, Identifiable, Equatable {
     var blocks: [Block] = []
     var locked: Bool = false
 
-    init(id: String = Uid.make(), title: String, emoji: String, color: String, size: String, kind: String, items: [Item] = [], blocks: [Block] = [], locked: Bool = false) {
-        self.id = id; self.title = title; self.emoji = emoji; self.color = color; self.size = size; self.kind = kind; self.items = items; self.blocks = blocks; self.locked = locked
+    init(id: String = Uid.make(), title: String, emoji: String, color: String, size: String, kind: String, items: [Item] = [], blocks: [Block] = [], locked: Bool = false, icon: String? = nil) {
+        self.id = id; self.title = title; self.emoji = emoji; self.icon = icon; self.color = color; self.size = size; self.kind = kind; self.items = items; self.blocks = blocks; self.locked = locked
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, emoji, color, size, kind, items, blocks, locked }
+    enum CodingKeys: String, CodingKey { case id, title, emoji, icon, color, size, kind, items, blocks, locked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? c.decode(String.self, forKey: .id)) ?? Uid.make()
         title = (try? c.decode(String.self, forKey: .title)) ?? "Sin título"
         emoji = (try? c.decode(String.self, forKey: .emoji)) ?? "📝"
+        icon = try? c.decode(String.self, forKey: .icon)
         color = (try? c.decode(String.self, forKey: .color)) ?? "peach"
         size = (try? c.decode(String.self, forKey: .size)) ?? "sq"
         kind = (try? c.decode(String.self, forKey: .kind)) ?? "list"
@@ -91,16 +93,17 @@ enum Uid {
 enum Palette {
     // clave: [claro, oscuro, acento] en hex
     static let colors: [String: [String]] = [
-        "peach": ["fcd89b", "4a3720", "f0a23b"],
-        "rose": ["f9c9c9", "4d2b2e", "e5666e"],
-        "mint": ["c8ecd2", "25402f", "4cb87a"],
-        "sky": ["cbe3f8", "263a4f", "4a9be0"],
-        "lilac": ["ddd0f5", "382f52", "8d6fe0"],
-        "lemon": ["f6efb0", "46421f", "d8c22e"],
-        "sand": ["efe3d0", "3b342a", "b99a6b"],
-        "coral": ["fbc3a6", "4e3025", "ee7f4c"]
+        "peach": ["ffe8cc", "3d2c17", "ff9500"],
+        "rose": ["ffd9dc", "3d2025", "ff3b30"],
+        "mint": ["d3f2dc", "1e3527", "34c759"],
+        "sky": ["d6eaff", "1d3049", "007aff"],
+        "lilac": ["e6dcff", "2e2647", "af52de"],
+        "lemon": ["fff3b8", "3a3517", "ffcc00"],
+        "sand": ["ece7df", "33302b", "8e8e93"],
+        "coral": ["ffdccb", "3d271c", "ff6b35"]
     ]
     static let keys = ["peach", "rose", "mint", "sky", "lilac", "lemon", "sand", "coral"]
+    static let icons = ["sun.max.fill","cart.fill","house.fill","briefcase.fill","note.text","target","book.fill","lightbulb.fill","receipt.fill","gift.fill","airplane","fork.knife","dumbbell.fill","pawprint.fill","leaf.fill","eurosign.circle.fill","phone.fill","film.fill","sparkles","heart.fill","cross.case.fill","wrench.and.screwdriver.fill","graduationcap.fill","music.note","camera.fill","video.fill","link","star.fill","calendar","person.2.fill","baby.carriage.fill","cart.badge.plus","flame.fill"]
     static let emojis = ["☀️", "🛒", "🧭", "💼", "📝", "🏠", "🎯", "📚", "💡", "🧾", "🎁", "✈️", "🍽️", "💪", "🐶", "🌱", "💶", "📞", "🎬", "🧹"]
 }
 
@@ -122,6 +125,10 @@ enum Txt {
         guard let url = URL(string: fixURL(u)), var h = url.host else { return u }
         if h.hasPrefix("www.") { h = String(h.dropFirst(4)) }
         return h
+    }
+    static func isVideoURL(_ t: String) -> Bool {
+        let l = t.lowercased()
+        return l.contains("youtube.com") || l.contains("youtu.be") || l.contains("vimeo.com") || l.contains("tiktok.com") || l.hasSuffix(".mp4") || l.hasSuffix(".mov") || l.contains(".mp4?") || l.contains(".mov?")
     }
     static func firstEmoji(_ s: String, fallback: String = "📝") -> String {
         let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)

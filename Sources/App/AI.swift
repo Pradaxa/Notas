@@ -180,7 +180,8 @@ final class AIController: ObservableObject {
             emoji: (nc["emoji"] as? String) ?? "📝",
             color: nc["color"] as? String,
             size: nc["size"] as? String,
-            kind: nc["kind"] as? String
+            kind: nc["kind"] as? String,
+            icon: nc["icon"] as? String
         )
     }
 
@@ -220,7 +221,8 @@ final class AIController: ObservableObject {
                     guard let text = it["text"] as? String, !text.isEmpty else { continue }
                     if card.isNote {
                         if Txt.isURL(text) {
-                            store.addBlock(cardId: card.id, block: Block(type: "link", url: Txt.fixURL(text.trimmingCharacters(in: .whitespacesAndNewlines)), title: it["title"] as? String))
+                            let u = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.addBlock(cardId: card.id, block: Block(type: Txt.isVideoURL(u) ? "video" : "link", url: Txt.fixURL(u), title: it["title"] as? String))
                         } else if let last = store.card(card.id)?.blocks.last, last.type == "text", let lt = last.text, !lt.isEmpty {
                             store.updateTextBlock(cardId: card.id, blockId: last.id, text: lt + "\n" + text)
                         } else if let last = store.card(card.id)?.blocks.last, last.type == "text" {
@@ -258,7 +260,8 @@ final class AIController: ObservableObject {
                                      title: set["title"] as? String,
                                      emoji: set["emoji"] as? String,
                                      color: set["color"] as? String,
-                                     size: set["size"] as? String)
+                                     size: set["size"] as? String,
+                                     icon: set["icon"] as? String)
                     if let k = set["kind"] as? String, k == "list" || k == "note" {
                         store.convertKind(id: cid, to: k)
                     }

@@ -50,7 +50,7 @@ struct DrawerView: View {
                                             .fill(Theme.accent(c.color))
                                             .frame(width: 5)
                                             .frame(maxHeight: .infinity)
-                                        Text(c.emoji)
+                                        CardIcon(card: c, accent: Theme.accent(c.color), size: 20)
                                         Text(c.title)
                                             .font(AppFont.body(16, weight: .semibold))
                                             .foregroundColor(Theme.fg(dark))
@@ -102,6 +102,7 @@ struct DrawerView: View {
 
 struct SearchPane: View {
     let dark: Bool
+    var initialQuery: String = ""
     let close: () -> Void
     let openCard: (String) -> Void
 
@@ -130,7 +131,7 @@ struct SearchPane: View {
                 out.append(LocalHit(card: c, snippet: c.title, itemId: nil))
             }
             for b in c.blocks {
-                let t = b.type == "text" ? (b.text ?? "") : b.type == "link" ? ((b.title ?? "") + " " + (b.url ?? "")) : (b.desc ?? "")
+                let t = b.type == "text" ? (b.text ?? "") : (b.type == "link" || b.type == "video") ? ((b.title ?? "") + " " + (b.url ?? "") + " vídeo") : (b.desc ?? "")
                 if !t.isEmpty, Txt.norm(t).contains(n) {
                     out.append(LocalHit(card: c, snippet: String(t.trimmingCharacters(in: .whitespacesAndNewlines).prefix(90)), itemId: b.id))
                 }
@@ -224,7 +225,7 @@ struct SearchPane: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.background(dark).opacity(0.97).ignoresSafeArea())
         }
-        .onAppear { focused = true }
+        .onAppear { if !initialQuery.isEmpty { q = initialQuery; runAI() } else { focused = true } }
         .transition(.opacity)
     }
 
@@ -233,7 +234,7 @@ struct SearchPane: View {
         if let i = c.items.first(where: { $0.id == iid }) { return i.text }
         if let b = c.blocks.first(where: { $0.id == iid }) {
             if b.type == "image" { return "🖼️ " + (b.desc ?? "Foto") }
-            if b.type == "link" { return b.url ?? "" }
+            if b.type == "link" || b.type == "video" { return "🎬 " + (b.url ?? "Vídeo guardado") }
             return String((b.text ?? "").prefix(90))
         }
         return c.title
@@ -245,7 +246,7 @@ struct SearchPane: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openCard(c.id) }
         }) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(c.emoji) \(c.title)")
+                Text(c.title)
                     .font(AppFont.body(14, weight: .bold))
                     .foregroundColor(Theme.fg(dark))
                 Text(snippet)
@@ -473,9 +474,23 @@ struct EditSheet: View {
                     }
                     field("Icono") {
                         VStack(spacing: 8) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(Palette.icons, id: \.self) { ic in
+                                        Button(action: { store.updateCard(id: card.id, icon: ic) }) {
+                                            Image(systemName: ic)
+                                                .font(.system(size: 18, weight: .semibold))
+                                                .foregroundColor(Theme.accent(card.color))
+                                                .frame(width: 40, height: 40)
+                                                .background(Theme.accent(card.color).opacity(card.icon == ic ? 0.28 : 0.12))
+                                                .cornerRadius(12)
+                                        }
+                                    }
+                                }
+                            }
                             TextField("Icono", text: Binding(
                                 get: { card.emoji },
-                                set: { store.updateCard(id: card.id, emoji: $0) }
+                                set: { store.updateCard(id: card.id, emoji: $0, clearIcon: true) }
                             ))
                             .font(.system(size: 22))
                             .multilineTextAlignment(.center)
@@ -486,7 +501,7 @@ struct EditSheet: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(Palette.emojis, id: \.self) { e in
-                                        Button(action: { store.updateCard(id: card.id, emoji: e) }) {
+                                        Button(action: { store.updateCard(id: card.id, emoji: e, clearIcon: true) }) {
                                             Text(e).font(.system(size: 22))
                                         }
                                     }

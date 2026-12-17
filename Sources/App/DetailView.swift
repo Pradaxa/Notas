@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import AVKit
 
 let REPLabels: [String: String] = ["daily": "↻ cada día", "weekly": "↻ cada semana", "monthly": "↻ cada mes"]
 
@@ -149,7 +150,7 @@ struct DetailView: View {
                     .frame(height: 48)
 
                     HStack(spacing: 10) {
-                        Text(card.emoji).font(.system(size: 34))
+                        CardIcon(card: card, accent: colors.accent, size: 34)
                         TextField("Título", text: $titleText, onCommit: {
                             store.updateCard(id: card.id, title: titleText.trimmingCharacters(in: .whitespacesAndNewlines))
                         })
@@ -445,6 +446,18 @@ struct ItemRow: View {
     }
 }
 
+struct VideoBlockPlayer: View {
+    let url: URL
+    @State private var player: AVPlayer? = nil
+    var body: some View {
+        VideoPlayer(player: player)
+            .frame(height: 220)
+            .cornerRadius(16)
+            .onAppear { if player == nil { player = AVPlayer(url: url) } }
+            .onDisappear { player?.pause() }
+    }
+}
+
 // MARK: - Contenido de nota
 
 struct NoteContent: View {
@@ -454,6 +467,7 @@ struct NoteContent: View {
 
     @EnvironmentObject var store: Store
     @State private var photoItem: PhotosPickerItem? = nil
+    @State private var videoItem: PhotosPickerItem? = nil
     @State private var linkMode = false
     @State private var linkText = ""
     @FocusState private var linkFocused: Bool
@@ -506,6 +520,25 @@ struct NoteContent: View {
                         photoItem = nil
                     }
                 }
+                PhotosPicker(selection: $videoItem, matching: .videos) {
+                    Text("🎬 Vídeo")
+                        .font(AppFont.body(14, weight: .semibold))
+                        .foregroundColor(Theme.cardText(dark))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(dark ? Color.white.opacity(0.12) : Color.white.opacity(0.55))
+                        .cornerRadius(99)
+                }
+                .onChange(of: videoItem) { item in
+                    guard let item else { return }
+                    Task {
+                        if let data = try? await item.loadTransferable(type: Data.self) {
+                            _ = store.addVideoFile(cardId: card.id, data: data)
+                        } else {
+                            store.showToast("No pude cargar el vídeo")
+                        }
+                        videoItem = nil
+                    }
+                }
                 toolButton("🔗 Enlace") {
                     withAnimation(Anim.easeShort) { linkMode = true }
                     linkFocused = true
@@ -534,7 +567,7 @@ struct NoteContent: View {
         let v = linkText.trimmingCharacters(in: .whitespacesAndNewlines)
         withAnimation(Anim.easeShort) { linkMode = false }
         guard !v.isEmpty else { return }
-        store.addBlock(cardId: card.id, block: Block(type: "link", url: Txt.fixURL(v)))
+        store.addBlock(cardId: card.id, block: Block(type: Txt.isVideoURL(v) ? "video" : "link", url: Txt.fixURL(v)))
         linkText = ""
     }
 }
@@ -560,6 +593,46 @@ struct BlockView: View {
                         .onTapGesture { onViewImage(imgId) }
                 }
                 Button(action: { store.deleteBlock(cardId: cardId, blockId: block.id, isImage: true) }) {
+                    Text("✕")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.55))
+                        .cornerRadius(13)
+                }
+                .padding(8)
+            }
+        case "video":
+            ZStack(alignment: .topTrailing) {
+                if let vid = block.img {
+                    VideoBlockPlayer(url: store.videoURL(vid))
+                } else if let u = block.url, let url = URL(string: Txt.fixURL(u)) {
+                    if Txt.fixURL(u).lowercased().hasSuffix(".mp4") || Txt.fixURL(u).lowercased().hasSuffix(".mov") {
+                        VideoBlockPlayer(url: url)
+                    } else {
+                        Button(action: { UIApplication.shared.open(url) }) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "play.circle.fill")
+                                    .font(.system(size: 30))
+                                    .foregroundColor(Theme.accent(store.card(cardId)?.color ?? "sky"))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(block.title ?? "Vídeo")
+                                        .font(AppFont.body(15, weight: .semibold))
+                                        .foregroundColor(Theme.cardText(dark))
+                                    Text(Txt.domain(u))
+                                        .font(AppFont.body(12))
+                                        .foregroundColor(Theme.cardText(dark).opacity(0.55))
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(12)
+                            .background(dark ? Color.white.opacity(0.1) : Color.white.opacity(0.5))
+                            .cornerRadius(16)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button(action: { store.deleteBlock(cardId: cardId, blockId: block.id, isImage: false) }) {
                     Text("✕")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(.white)

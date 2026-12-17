@@ -40,6 +40,24 @@ final class Store: ObservableObject {
         do { try data.write(to: imgURL(id), options: .atomic); return true } catch { return false }
     }
     func deleteImage(_ id: String) { try? FileManager.default.removeItem(at: imgURL(id)) }
+    var videoDir: URL {
+        let d = baseDir.appendingPathComponent("videos", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+    func videoURL(_ id: String) -> URL { videoDir.appendingPathComponent(id + ".mp4") }
+    @discardableResult
+    func saveVideo(_ data: Data, id: String) -> Bool {
+        do { try data.write(to: videoURL(id), options: .atomic); return true } catch { return false }
+    }
+    func deleteVideo(_ id: String) { try? FileManager.default.removeItem(at: videoURL(id)) }
+    @discardableResult
+    func addVideoFile(cardId: String, data: Data) -> String? {
+        let id = Uid.make()
+        guard saveVideo(data, id: id) else { showToast("No pude guardar el vídeo"); return nil }
+        addBlock(cardId: cardId, block: Block(id: id, type: "video", img: id))
+        return id
+    }
 
     // MARK: - Carga y guardado
 
@@ -262,8 +280,9 @@ final class Store: ObservableObject {
     func deleteBlock(cardId: String, blockId: String, isImage: Bool) {
         guard let ci = idx(cardId) else { return }
         let before = snapshot()
-        if let b = cards[ci].blocks.first(where: { $0.id == blockId }), b.type == "image", let img = b.img {
-            deleteImage(img)
+        if let b = cards[ci].blocks.first(where: { $0.id == blockId }), let img = b.img {
+            if b.type == "image" { deleteImage(img) }
+            if b.type == "video" { deleteVideo(img) }
         }
         withAnimation(Anim.easeShort) { cards[ci].blocks.removeAll { $0.id == blockId } }
         save()
@@ -291,26 +310,29 @@ final class Store: ObservableObject {
     // MARK: - Tarjetas
 
     @discardableResult
-    func makeCard(title: String, emoji: String, color: String?, size: String?, kind: String?) -> Card {
+    func makeCard(title: String, emoji: String, color: String?, size: String?, kind: String?, icon: String? = nil) -> Card {
         let color = Palette.colors[color ?? ""] != nil ? color! : Palette.keys[cards.count % Palette.keys.count]
         let c = Card(
             title: String(title.prefix(40)),
             emoji: Txt.firstEmoji(emoji),
             color: color,
             size: ["sq", "wide", "tall"].contains(size ?? "") ? size! : "sq",
-            kind: kind == "note" ? "note" : "list"
+            kind: kind == "note" ? "note" : "list",
+            icon: Palette.icons.contains(icon ?? "") ? icon : nil
         )
         withAnimation(Anim.ease) { cards.append(c) }
         save()
         return c
     }
 
-    func updateCard(id: String, title: String? = nil, emoji: String? = nil, color: String? = nil, size: String? = nil) {
+    func updateCard(id: String, title: String? = nil, emoji: String? = nil, color: String? = nil, size: String? = nil, icon: String? = nil, clearIcon: Bool = false) {
         guard let ci = idx(id) else { return }
         if let t = title { cards[ci].title = t.isEmpty ? "Sin título" : t }
         if let e = emoji { cards[ci].emoji = Txt.firstEmoji(e) }
         if let c = color, Palette.colors[c] != nil { cards[ci].color = c }
         if let s = size, ["sq", "wide", "tall"].contains(s) { cards[ci].size = s }
+        if clearIcon { cards[ci].icon = nil }
+        if let ic = icon, Palette.icons.contains(ic) { cards[ci].icon = ic }
         save()
     }
 
@@ -341,6 +363,14 @@ final class Store: ObservableObject {
                 }
             }
         }
+        var videos: [String: String] = [:]
+        for c in cards {
+            for b in c.blocks where b.type == "video" {
+                if let vid = b.img, let data = try? Data(contentsOf: videoURL(vid)) {
+                    videos[vid] = "data:video/mp4;base64," + data.base64EncodedString()
+                }
+            }
+        }
         guard let cardsData = try? JSONEncoder().encode(cards),
               let cardsObj = try? JSONSerialization.jsonObject(with: cardsData) else { return nil }
         let obj: [String: Any] = [
@@ -348,7 +378,8 @@ final class Store: ObservableObject {
             "v": 2,
             "exportado": ISO8601DateFormatter().string(from: Date()),
             "cards": cardsObj,
-            "images": images
+            "images": images,
+            "videos": videos
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: .prettyPrinted) else { return nil }
         let df = DateFormatter()
@@ -371,6 +402,13 @@ final class Store: ObservableObject {
                 guard let comma = dataURL.firstIndex(of: ",") else { continue }
                 let b64 = String(dataURL[dataURL.index(after: comma)...])
                 if let d = Data(base64Encoded: b64) { _ = saveImage(d, id: imgId) }
+            }
+        }
+        if let videos = obj["videos"] as? [String: String] {
+            for (vid, dataURL) in videos {
+                guard let comma = dataURL.firstIndex(of: ",") else { continue }
+                let b64 = String(dataURL[dataURL.index(after: comma)...])
+                if let d = Data(base64Encoded: b64) { _ = saveVideo(d, id: vid) }
             }
         }
         guard let cardsData = try? JSONSerialization.data(withJSONObject: cardsArr),
@@ -410,7 +448,10 @@ final class Store: ObservableObject {
     func deleteCard(id: String) {
         let before = snapshot()
         if let c = card(id) {
-            for b in c.blocks where b.type == "image" { if let img = b.img { deleteImage(img) } }
+            for b in c.blocks { if let img = b.img {
+                if b.type == "image" { deleteImage(img) }
+                if b.type == "video" { deleteVideo(img) }
+            } }
         }
         withAnimation(Anim.ease) { cards.removeAll { $0.id == id } }
         save()
@@ -439,9 +480,9 @@ final class Store: ObservableObject {
             ]
             if c.isNote {
                 o["bloques"] = c.blocks.map { b -> [String: Any] in
-                    var x: [String: Any] = ["id": b.id, "tipo": b.type == "image" ? "foto" : b.type == "link" ? "enlace" : "texto"]
+                    var x: [String: Any] = ["id": b.id, "tipo": b.type == "image" ? "foto" : b.type == "video" ? "video" : b.type == "link" ? "enlace" : "texto"]
                     if b.type == "text" { x["texto"] = String((b.text ?? "").prefix(500)) }
-                    if b.type == "link" { x["texto"] = b.url ?? "" }
+                    if b.type == "link" || b.type == "video" { x["texto"] = b.url ?? "vídeo guardado" }
                     if b.type == "image" { x["descripcion"] = b.desc ?? "" }
                     return x
                 }

@@ -15,7 +15,7 @@ struct DockTextView: UIViewRepresentable {
         let tv = UITextView()
         tv.delegate = context.coordinator
         tv.backgroundColor = .clear
-        tv.font = UIFont(name: "HankenGrotesk-Regular", size: 16) ?? .systemFont(ofSize: 16)
+        tv.font = .systemFont(ofSize: 16)
         tv.textColor = textColor
         tv.textContainerInset = .zero
         tv.textContainer.lineFragmentPadding = 0
@@ -86,11 +86,13 @@ struct DockTextView: UIViewRepresentable {
 
 struct DockView: View {
     let dark: Bool
+    var onSearch: (String) -> Void = { _ in }
 
     @EnvironmentObject var store: Store
     @EnvironmentObject var ai: AIController
 
     @State private var text = ""
+    @State private var mode = 0  // 0 Anotar, 1 Buscar
     @State private var textHeight: CGFloat = 24
     @State private var photoItem: PhotosPickerItem? = nil
     @StateObject private var recorder = VoiceRecorder()
@@ -107,7 +109,16 @@ struct DockView: View {
                     .padding(.bottom, 10)
                     .transition(.opacity)
             } else {
-                normalBar
+                VStack(spacing: 8) {
+                    Picker("", selection: $mode) {
+                        Label("Anotar", systemImage: "square.and.pencil").tag(0)
+                        Label("Buscar", systemImage: "magnifyingglass").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 14)
+                    normalBar
+                }
+                .animation(Anim.easeShort, value: mode)
             }
         }
         .onAppear {
@@ -124,10 +135,10 @@ struct DockView: View {
     var normalBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
             HStack(alignment: .bottom, spacing: 2) {
-                photoButton
+                if mode == 0 { photoButton }
                 ZStack(alignment: .leading) {
                     if text.isEmpty {
-                        Text("Escribe o dicta…")
+                        Text(mode == 0 ? "Escribe o dicta…" : "Busca con IA…")
                             .font(AppFont.body(16))
                             .foregroundColor(Theme.mut(dark))
                             .padding(.leading, 8)
@@ -168,24 +179,19 @@ struct DockView: View {
             }
             .frame(minHeight: 52)
             .background(
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                    Theme.glass(dark).opacity(0.5)
-                }
+Theme.glass(dark)
                 .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
             )
             .overlay(RoundedRectangle(cornerRadius: 26).stroke(Theme.line(dark), lineWidth: 1))
-            .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
 
-            Button(action: startRecording) {
+            if mode == 0 { Button(action: startRecording) {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 20))
                     .foregroundColor(Theme.bg1(dark))
                     .frame(width: 52, height: 52)
                     .background(Theme.fg(dark))
                     .cornerRadius(26)
-                    .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
-            }
+            } }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
@@ -238,9 +244,13 @@ struct DockView: View {
     }
 
     func send() {
-        let t = text
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         withAnimation(.easeOut(duration: 0.15)) { text = "" }
-        ai.submit(text: t)
+        if mode == 1 {
+            if !t.isEmpty { onSearch(t) }
+        } else {
+            ai.submit(text: t)
+        }
     }
 
     func startRecording() {
@@ -280,14 +290,10 @@ struct ThinkingPill: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Theme.glass(dark).opacity(0.5)
-            }
+Theme.glass(dark)
             .clipShape(RoundedRectangle(cornerRadius: ai.pillAsk ? 22 : 99, style: .continuous))
         )
         .overlay(RoundedRectangle(cornerRadius: ai.pillAsk ? 22 : 99).stroke(Theme.line(dark), lineWidth: 1))
-        .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
         .transition(.opacity.combined(with: .scale(scale: 0.9)))

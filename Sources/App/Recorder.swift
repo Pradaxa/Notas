@@ -117,10 +117,7 @@ struct RecordingBar: View {
         }
         .padding(.horizontal, 8)
         .background(
-            ZStack {
-                Rectangle().fill(.ultraThinMaterial)
-                Theme.glass(dark).opacity(0.5)
-            }
+Theme.glass(dark)
             .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         )
         .overlay(RoundedRectangle(cornerRadius: 26).stroke(Theme.line(dark), lineWidth: 1))

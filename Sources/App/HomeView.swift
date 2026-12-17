@@ -67,6 +67,7 @@ struct HomeView: View {
     @State private var openCardId: String? = nil
     @State private var sheetCardId: String? = nil
     @State private var searchOpen = false
+    @State private var searchQuery = ""
     @State private var settingsOpen = false
     @State private var viewerImg: String? = nil
     @Namespace private var ns
@@ -118,7 +119,7 @@ struct HomeView: View {
                 VStack {
                     Spacer()
                     if ai.pillOn { ThinkingPill() }
-                    DockView(dark: dark)
+                    DockView(dark: dark) { q in searchQuery = q; withAnimation(Anim.easeShort) { searchOpen = true } }
                 }
                 .zIndex(5)
 
@@ -134,7 +135,7 @@ struct HomeView: View {
                     .zIndex(20)
 
                 if searchOpen {
-                    SearchPane(dark: dark, close: { withAnimation(Anim.easeShort) { searchOpen = false } },
+                    SearchPane(dark: dark, initialQuery: searchQuery, close: { withAnimation(Anim.easeShort) { searchOpen = false } },
                                openCard: { id in openCard(id) })
                     .zIndex(30)
                 }
@@ -274,7 +275,6 @@ struct HomeView: View {
         .zIndex(isDragging ? 20 : 0)
         .opacity(isOpen ? 0 : 1)
         .modifier(Wiggle(active: editing && !isDragging))
-        .shadow(color: dark ? Color.black.opacity(0.35) : Color(red: 120/255, green: 80/255, blue: 30/255).opacity(0.10), radius: 11, y: 6)
         .transition(.scale(scale: 0.6).combined(with: .opacity))
         .gesture(reorderDrag(card), isEnabled: editing)
         .onTapGesture {
@@ -444,6 +444,25 @@ struct Wiggle: ViewModifier {
     }
 }
 
+// MARK: - Icono de nota (SF Symbol de la IA o emoji antiguo)
+struct CardIcon: View {
+    let card: Card
+    let accent: Color
+    var size: CGFloat = 26
+    var body: some View {
+        if let icon = card.icon, Palette.icons.contains(icon) {
+            Image(systemName: icon)
+                .font(.system(size: size * 0.72, weight: .semibold))
+                .foregroundColor(accent)
+                .frame(width: size + 10, height: size + 10)
+                .background(accent.opacity(0.16))
+                .cornerRadius((size + 10) / 3)
+        } else {
+            Text(card.emoji).font(.system(size: size))
+        }
+    }
+}
+
 // MARK: - Celda de tarjeta
 
 struct CardCell< Grip: View>: View {
@@ -469,7 +488,7 @@ struct CardCell< Grip: View>: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top) {
-                    Text(card.emoji).font(.system(size: 26))
+                    CardIcon(card: card, accent: accent)
                     Spacer()
                     if lockedHidden {
                         Image(systemName: "lock.fill")
@@ -508,11 +527,6 @@ struct CardCell< Grip: View>: View {
                     Spacer()
                 } else {
                     preview
-                        .mask(
-                            LinearGradient(stops: [
-                                .init(color: .black, location: 0),
-                                .init(color: .black, location: 0.8),
-                                .init(color: .clear, location: 1)
                             ], startPoint: .top, endPoint: .bottom)
                         )
                 }
@@ -551,6 +565,7 @@ struct CardCell< Grip: View>: View {
     var notePreview: some View {
         let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let links = card.blocks.filter { $0.type == "link" }
+        let videos = card.blocks.filter { $0.type == "video" }
         return VStack(alignment: .leading, spacing: 3) {
             if !text.isEmpty {
                 Text(String(text.prefix(900)))
@@ -566,7 +581,13 @@ struct CardCell< Grip: View>: View {
                     .foregroundColor(dark ? Color.white.opacity(0.7) : Color(red: 40/255, green: 30/255, blue: 20/255).opacity(0.75))
                     .lineLimit(1)
             }
-            if text.isEmpty && links.isEmpty && image == nil {
+            if !videos.isEmpty {
+                Text("🎬 Vídeo\(videos.count > 1 ? " ×\(videos.count)" : "")")
+                    .font(AppFont.jost(13))
+                    .foregroundColor(Theme.mut(dark))
+                    .lineLimit(1)
+            }
+            if text.isEmpty && links.isEmpty && videos.isEmpty && image == nil {
                 Text("Vacía")
                     .font(AppFont.jost(13))
                     .opacity(0.5)
