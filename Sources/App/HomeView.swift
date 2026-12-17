@@ -350,10 +350,10 @@ struct Wiggle: ViewModifier {
     @State private var phase = false
     func body(content: Content) -> some View {
         content
-            .rotationEffect(.degrees(active ? (phase ? 1.2 : -1.2) : 0))
+            .rotationEffect(.degrees(active ? (phase ? 0.35 : -0.35) : 0))
             .onChange(of: active) { a in
                 if a {
-                    withAnimation(.easeInOut(duration: 0.14).repeatForever(autoreverses: true)
+                    withAnimation(.easeInOut(duration: 0.22).repeatForever(autoreverses: true)
                         .delay(Double.random(in: 0..<0.25))) { phase = true }
                 } else {
                     withAnimation(.default) { phase = false }
@@ -690,7 +690,7 @@ struct DockView: View {
                                 .font(.system(size: 18, weight: .bold))
                                 .foregroundColor(.white)
                                 .frame(width: 56, height: 56)
-                                .background(Color.black).cornerRadius(28)
+                                .glassSurface(radius: 28, tint: .black, tintOpacity: 0.82)
                         }
                     } else {
                         if mode == 0 { photoButton }
@@ -707,8 +707,7 @@ struct DockView: View {
                             .foregroundColor(.black)
                             .padding(.horizontal, 14)
                             .frame(height: 38)
-                            .background(Color(hex: "e9e6de"))
-                            .cornerRadius(24)
+                            .glassSurface(radius: 19, tint: Color(hex: "e9e6de"), tintOpacity: 0.55)
                         }
                         Spacer()
                         if canSend {
@@ -717,7 +716,7 @@ struct DockView: View {
                                     .font(.system(size: 20, weight: .bold))
                                     .foregroundColor(.white)
                                     .frame(width: 46, height: 46)
-                                    .background(Color.black).cornerRadius(23)
+                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.82)
                             }
                         } else if mode == 0 {
                             Button(action: startRecording) {
@@ -725,7 +724,7 @@ struct DockView: View {
                                     .font(.system(size: 19))
                                     .foregroundColor(.white)
                                     .frame(width: 46, height: 46)
-                                    .background(Color.black).cornerRadius(23)
+                                    .glassSurface(radius: 23, tint: .black, tintOpacity: 0.82)
                             }
                         }
                     }
@@ -760,9 +759,10 @@ struct DockView: View {
             } else {
                 PhotosPicker(selection: $photoItem, matching: .images) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.system(size: 19, weight: .medium))
                         .foregroundColor(Color(hex: "55504a"))
-                        .frame(width: 44, height: 48)
+                        .frame(width: 40, height: 40)
+                        .glassSurface(radius: 20, tint: .white, tintOpacity: 0.35)
                 }
                 .onChange(of: photoItem) { item in
                     guard let item else { return }
