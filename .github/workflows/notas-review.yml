@@ -50,8 +50,8 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="0.1.${{ github.run_number }}" \
-            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            MARKETING_VERSION="0.1.47" \
+            CURRENT_PROJECT_VERSION="47" \
             build
 
       - name: Empaquetar IPA
