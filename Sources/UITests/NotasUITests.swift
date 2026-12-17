@@ -125,6 +125,36 @@ final class NotasUITests: XCTestCase {
         XCTAssertLessThan(ideasHome.frame.minY, hoyHome.frame.minY)
     }
 
+    func testCompartirWebConNotasCerradaYAbierta() {
+        let app = XCUIApplication()
+        app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString
+        app.terminate()
+        let first = "https://example.com/primera?a=1&b=2#ancla"
+        let second = "https://example.net/segunda"
+        app.open(webShareURL(first))
+        let composer = app.descendants(matching: .any)["notas-composer"].firstMatch
+        assertComposer(first, composer: composer)
+        shot(app, "10-enlace-inicio-frio")
+        app.open(webShareURL(second))
+        assertComposer(first + "\n" + second, composer: composer)
+        app.open(webShareURL(second))
+        assertComposer(first + "\n" + second, composer: composer)
+        shot(app, "11-enlace-notas-abierta")
+    }
+
+    private func webShareURL(_ page: String) -> URL {
+        var parts = URLComponents()
+        parts.scheme = "pradaxanotas"
+        parts.host = "uitest-web-share"
+        parts.queryItems = [URLQueryItem(name: "url", value: page)]
+        return parts.url!
+    }
+
+    private func assertComposer(_ expected: String, composer: XCUIElement) {
+        let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND value == %@", expected), object: composer)
+        wait(for: [check], timeout: 12)
+    }
+
     private func launchFreshApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["NOTAS_UI_TEST_STORE"] = UUID().uuidString

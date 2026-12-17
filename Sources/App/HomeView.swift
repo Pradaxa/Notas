@@ -223,6 +223,9 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $settingsOpen) { SettingsView() }
+        .onChange(of: ai.shareRevision) { _ in
+            if menuOpen { setMenu(false) }
+        }
 
     }
 
@@ -811,6 +814,7 @@ struct DockView: View {
                             .tint(.black)
                             .lineLimit(1...6)
                             .focused($focused)
+                            .accessibilityIdentifier("notas-composer")
                     }
                     .frame(minHeight: 30, alignment: .topLeading)
                 }
@@ -880,6 +884,7 @@ struct DockView: View {
         .animation(.easeOut(duration: 0.2), value: mode)
         .animation(.easeOut(duration: 0.2), value: recorder.recording)
         .onChange(of: focused) { keyboardOpen = $0 }
+        .onChange(of: ai.shareRevision) { _ in mode = 0 }
         .onAppear {
             recorder.onFinish = { b64 in
                 if let b64 { ai.submit(text: "", audio: ("audio/wav", b64)) }

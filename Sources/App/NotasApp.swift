@@ -31,6 +31,7 @@ struct NotasApp: App {
                 }
                 .onAppear { ai.processSharedInbox() }
                 .onOpenURL { ai.handleShareURL($0) }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { ai.handleWebActivity($0) }
                 .onReceive(NotificationCenter.default.publisher(
                     for: UIApplication.didBecomeActiveNotification)) { _ in
                     ai.processSharedInbox()

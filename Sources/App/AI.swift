@@ -96,6 +96,7 @@ final class AIController: ObservableObject {
     @Published var busy = false
     @Published var pillText = ""
     @Published var attach: UIImage? = nil
+    @Published private(set) var shareRevision = 0
     @Published var draftText = ""        // caja Anotar: lo compartido cae aquí, sin guardar
     @Published var draftHasVideo = false
     private var draftVideoData: Data? = nil
@@ -121,6 +122,7 @@ final class AIController: ObservableObject {
             store.showToast("Falta tu clave de Gemini, ponla en Ajustes")
             return
         }
+        let submittedDraft = draftText
         busy = true
         pillText = "Pensando…"
         Task {
@@ -147,7 +149,11 @@ final class AIController: ObservableObject {
                 } else if applyActionsWithDraftVideo(res) {
                     clearAttach()
                     clearDraftVideo()
-                    draftText = ""
+                    if draftText == submittedDraft {
+                        draftText = ""
+                    } else if !submittedDraft.isEmpty, draftText.hasPrefix(submittedDraft + "\n") {
+                        draftText = String(draftText.dropFirst(submittedDraft.count + 1))
+                    }
                     processSharedInbox()   // si había más compartidos en cola, siguiente al borrador
                 } else {
                     store.showToast("No supe dónde ponerlo, prueba otra vez")
@@ -294,30 +300,60 @@ final class AIController: ObservableObject {
         if let d = entry.imageData, let img = UIImage(data: d) { setAttach(img) }
         if let v = entry.videoData { draftVideoData = v; draftHasVideo = true }
         SharedInbox.remove(item)
+        shareRevision += 1
         store.showToast("Compartido en la caja: revísalo y envía")
         processingShared = false
     }
 
-    /// Compartir por URL scheme: no depende del App Group (en LiveContainer
-    /// puede no compartirse). El contenido cae en la caja Anotar.
+    /// LiveContainer entrega los enlaces web a la app invitada como actividad de navegación.
+    func handleWebActivity(_ activity: NSUserActivity) {
+        guard activity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = activity.webpageURL, isWebLink(url) else { return }
+        appendSharedDraft(url.absoluteString)
+    }
+
+    /// Compatibilidad con la extensión propia y contenedores que entregan la URL directamente.
     func handleShareURL(_ url: URL) {
-        guard url.scheme == "pradaxanotas" else { return }
-        let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func val(_ n: String) -> String? { q.first { $0.name == n }?.value }
+        if isWebLink(url) {
+            appendSharedDraft(url.absoluteString)
+            return
+        }
+        guard url.scheme?.lowercased() == "pradaxanotas",
+              let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return }
+        func val(_ name: String) -> String? { q.first { $0.name == name }?.value }
+        #if targetEnvironment(simulator)
+        // Prueba de integración: simula el NSUserActivity que entrega LiveContainer.
+        if url.host == "uitest-web-share", let raw = val("url"), let page = URL(string: raw) {
+            let activity = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+            activity.webpageURL = page
+            handleWebActivity(activity)
+            return
+        }
+        #endif
+        guard url.host == "share" else { return }
         var lines: [String] = []
         if let t = val("title"), !t.isEmpty { lines.append(t) }
         if let t = val("text"), !t.isEmpty, t != val("title") { lines.append(t) }
-        if let u = val("url"), !u.isEmpty { lines.append(u) }
-        if !lines.isEmpty {
-            let incoming = lines.joined(separator: "\n")
-            if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                draftText = incoming
-            } else if !draftText.contains(incoming) {
-                draftText += "\n" + incoming
-            }
+        if let u = val("url"), let page = URL(string: u), isWebLink(page), !lines.contains(u) { lines.append(u) }
+        let incoming = lines.joined(separator: "\n")
+        if !incoming.isEmpty { appendSharedDraft(incoming) }
+        else { processSharedInbox() }
+    }
+
+    private func isWebLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return false }
+        return url.host?.isEmpty == false
+    }
+
+    private func appendSharedDraft(_ incoming: String) {
+        let draft = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.isEmpty {
+            draftText = incoming
+        } else if draft != incoming && !draft.contains("\n" + incoming + "\n") &&
+                    !draft.hasPrefix(incoming + "\n") && !draft.hasSuffix("\n" + incoming) {
+            draftText += "\n" + incoming
         }
-        processSharedInbox()   // foto/vídeo si la bandeja sí funcionó
-        store.showToast("Compartido en la caja: revísalo y envía")
+        shareRevision += 1
     }
 
     func aiSearch(_ q: String) async throws -> SearchResult {
