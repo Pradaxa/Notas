@@ -514,7 +514,7 @@ struct CardCell: View {
         .contentShape(shape)
     }
 
-    var notePreview: some View {
+    @ViewBuilder var notePreview: some View {
         let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }
             .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let links = card.blocks.filter { $0.type == "link" }

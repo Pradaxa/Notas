@@ -12,8 +12,6 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
       - name: Toolchain
         run: |
@@ -24,28 +22,6 @@ jobs:
           test "$(xcrun --sdk iphoneos --show-sdk-version | cut -d . -f1)" -ge 26
           brew install xcodegen
           xcodegen
-
-      - name: Reproducir el desbordamiento en la tarjeta anterior
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          DEVICE=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | .[0].udid')
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
-          file=Sources/App/HomeView.swift
-          git show HEAD^:"$file" > "$file.before"
-          mv "$file.before" "$file"
-          trap 'git restore -- Sources/App/HomeView.swift' EXIT
-          result=0
-          xcodebuild test -project Notas.xcodeproj -scheme Notas \
-            -destination "platform=iOS Simulator,id=$DEVICE" \
-            -derivedDataPath build-before -parallel-testing-enabled NO \
-            -only-testing:NotasUITests/NotasUITests/testVistaPreviaDeSeisElementosRespetaHuecoDeRejilla \
-            CODE_SIGNING_ALLOWED=NO -resultBundlePath NotasBefore.xcresult || result=$?
-          if [ -d NotasBefore.xcresult ]; then
-            xcrun xcresulttool export attachments --path NotasBefore.xcresult --output-path xctest-antes
-          fi
-          exit "$result"
 
       - name: Pruebas de interfaz en iPhone
         run: |
@@ -101,7 +77,6 @@ jobs:
           set -euo pipefail
           mkdir -p salida
           if [ -d xctest-capturas ]; then cp -R xctest-capturas salida/; fi
-          if [ -d xctest-antes ]; then cp -R xctest-antes salida/; fi
           if [ -f Notas.ipa ]; then
             cp Notas.ipa salida/
             (cd salida && shasum -a 256 Notas.ipa > Notas.ipa.sha256)
