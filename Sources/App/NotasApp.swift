@@ -18,7 +18,19 @@ struct NotasApp: App {
                 s.makeCard(title: "Prueba \(index)", icon: nil, color: nil, size: "wide", kind: "note")
             }
         }
-        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_APPEARANCE"] == "light" {
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_CARD_PREVIEW"] != nil,
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil {
+            s.cards = [
+                Card(title: "Casa de prueba", icon: "house.fill", color: "peach", size: "wide", kind: "list",
+                     items: [Item(text: "Revisar ventana"), Item(text: "Regar plantas"), Item(text: "Abrir cortinas")]),
+                Card(title: "Lista de prueba", icon: "list.bullet", color: "lilac", size: "sq", kind: "list",
+                     items: (1...6).map { Item(text: "Entrada de prueba \($0)") }),
+                Card(title: "Nota de prueba", icon: "note.text", color: "mint", size: "sq", kind: "note",
+                     blocks: [Block(type: "text", text: String(repeating: "Texto ficticio. ", count: 40))]),
+                Card(title: "Tarjeta siguiente", icon: "sun.max.fill", color: "peach", size: "wide", kind: "list")
+            ]
+            UserDefaults.standard.set("dark", forKey: "appearance")
+        } else if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_APPEARANCE"] == "light" {
             UserDefaults.standard.set("light", forKey: "appearance")
         }
         #endif

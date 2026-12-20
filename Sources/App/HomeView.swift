@@ -312,9 +312,8 @@ struct HomeView: View {
         let leading = rightColumn ? origin.x + base.width - preview.width : origin.x
         let dragging = draggingId == card.id
         return ZStack(alignment: .bottomTrailing) {
-            CardCell(card: card, dark: dark, editing: editing,
+            CardCell(card: card, size: preview, dark: dark, editing: editing,
                      onDelete: { store.deleteCard(id: card.id) })
-                .frame(width: preview.width, height: preview.height)
                 .contentShape(RoundedRectangle(cornerRadius: 24))
                 .gesture(reorderDrag(card), isEnabled: editing && resizingId == nil)
                 .gesture(LongPressGesture(minimumDuration: 0.45).exclusively(before: TapGesture())
@@ -456,36 +455,48 @@ struct Wiggle: ViewModifier {
 
 struct CardCell: View {
     let card: Card
+    let size: CGSize
     let dark: Bool
     let editing: Bool
     let onDelete: () -> Void
     @EnvironmentObject var store: Store
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear
-                .glassSurface(radius: 24, tint: Palette.bg(card.color, dark: dark), tintOpacity: 0.55)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
-                    CardIcon(card: card)
-                    Spacer()
-                    Text("\(card.isNote ? card.blocks.count : card.openCount)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Color(uiColor: .secondaryLabel))
-                        .padding(.horizontal, 9).padding(.vertical, 3)
-                        .background(Color(uiColor: .systemBackground).opacity(0.55))
-                        .cornerRadius(99)
-                        .opacity(editing ? 0 : 1)
-                }
-                Text(card.title)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(Color(uiColor: .label))
-                    .lineLimit(1)
-                    .padding(.top, 8).padding(.bottom, 6)
-                preview
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top) {
+                CardIcon(card: card)
                 Spacer(minLength: 0)
+                Text("\(card.isNote ? card.blocks.count : card.openCount)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Color(uiColor: .secondaryLabel))
+                    .padding(.horizontal, 9).padding(.vertical, 3)
+                    .background(Color(uiColor: .systemBackground).opacity(0.55))
+                    .cornerRadius(99)
+                    .opacity(editing ? 0 : 1)
             }
-            .padding(14)
+            .fixedSize(horizontal: false, vertical: true)
+            Text(card.title)
+                .font(.system(size: 19, weight: .bold))
+                .foregroundColor(Color(uiColor: .label))
+                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8).padding(.bottom, 6)
+            GeometryReader { space in
+                if card.isNote {
+                    notePreview
+                } else {
+                    listPreview(availableHeight: space.size.height)
+                }
+            }
+            .clipped()
+        }
+        .padding(14)
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .clipShape(shape)
+        // Size the glass from the grid/resize bounds, not the content's intrinsic height.
+        .background {
+            Color.clear.glassSurface(radius: 24, tint: Palette.bg(card.color, dark: dark), tintOpacity: 0.55)
         }
         .overlay(alignment: .topTrailing) {
             if editing {
@@ -500,54 +511,62 @@ struct CardCell: View {
                 .padding(8)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(shape)
     }
 
-    @ViewBuilder var preview: some View {
-        if card.isNote {
-            let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }
-                .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            let links = card.blocks.filter { $0.type == "link" }
-            let videos = card.blocks.filter { $0.type == "video" }
-            let image = card.blocks.first { $0.type == "image" }?.file.flatMap { store.image($0) }
-            VStack(alignment: .leading, spacing: 3) {
-                if !text.isEmpty {
-                    Text(text).font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
-                        .lineLimit(image != nil ? 2 : 5)
-                }
-                if let first = links.first, let url = first.url {
-                    Label(Txt.domain(url) + (links.count > 1 ? " +\(links.count - 1)" : ""), systemImage: "link")
-                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(1)
-                }
-                if !videos.isEmpty {
-                    Label("Vídeo\(videos.count > 1 ? " ×\(videos.count)" : "")", systemImage: "play.rectangle.fill")
-                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
-                }
-                if text.isEmpty && links.isEmpty && videos.isEmpty && image == nil {
-                    Text("Vacía").font(.system(size: 13)).foregroundColor(Color(uiColor: .tertiaryLabel))
-                }
-                if let image {
-                    Spacer(minLength: 4)
-                    Image(uiImage: image).resizable().scaledToFill()
-                        .frame(maxWidth: .infinity).frame(height: 80)
-                        .clipped().cornerRadius(14)
-                }
+    var notePreview: some View {
+        let text = card.blocks.filter { $0.type == "text" }.map { $0.text ?? "" }
+            .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        let links = card.blocks.filter { $0.type == "link" }
+        let videos = card.blocks.filter { $0.type == "video" }
+        let image = card.blocks.first { $0.type == "image" }?.file.flatMap { store.image($0) }
+        VStack(alignment: .leading, spacing: 3) {
+            if !text.isEmpty {
+                Text(text).font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
+                    .lineLimit(image != nil ? 2 : 5)
             }
-        } else {
-            let open = card.items.filter { !$0.done }
-            VStack(alignment: .leading, spacing: 4) {
-                if open.isEmpty {
+            if let first = links.first, let url = first.url {
+                Label(Txt.domain(url) + (links.count > 1 ? " +\(links.count - 1)" : ""), systemImage: "link")
+                    .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(1)
+            }
+            if !videos.isEmpty {
+                Label("Vídeo\(videos.count > 1 ? " ×\(videos.count)" : "")", systemImage: "play.rectangle.fill")
+                    .font(.system(size: 13)).foregroundColor(Color(uiColor: .secondaryLabel))
+            }
+            if text.isEmpty && links.isEmpty && videos.isEmpty && image == nil {
+                Text("Vacía").font(.system(size: 13)).foregroundColor(Color(uiColor: .tertiaryLabel))
+            }
+            if let image {
+                Spacer(minLength: 4)
+                Image(uiImage: image).resizable().scaledToFill()
+                    .frame(maxWidth: .infinity).frame(height: 80)
+                    .clipped().cornerRadius(14)
+            }
+        }
+    }
+
+    func listPreview(availableHeight: CGFloat) -> some View {
+        let fontSize: CGFloat = 13
+        let rowHeight = ceil(UIFont.systemFont(ofSize: fontSize).lineHeight)
+        let spacing: CGFloat = 4
+        let maxRows = max(0, Int((availableHeight + spacing) / (rowHeight + spacing)))
+        let open = card.items.lazy.filter { !$0.done }
+        return VStack(alignment: .leading, spacing: spacing) {
+            if maxRows > 0 {
+                if card.openCount == 0 {
                     Text(card.items.isEmpty ? "Vacía" : "Todo hecho")
-                        .font(.system(size: 13)).foregroundColor(Color(uiColor: .tertiaryLabel))
+                        .font(.system(size: fontSize)).foregroundColor(Color(uiColor: .tertiaryLabel))
+                        .frame(height: rowHeight)
                 } else {
-                    ForEach(open.prefix(12)) { item in
+                    ForEach(Array(open.prefix(min(maxRows, 12)))) { item in
                         HStack(spacing: 6) {
                             Circle().stroke(Color(uiColor: .tertiaryLabel), lineWidth: 1.6)
                                 .frame(width: 10, height: 10)
-                            Text(item.text).font(.system(size: 13))
+                            Text(item.text).font(.system(size: fontSize))
                                 .foregroundColor(Color(uiColor: .secondaryLabel)).lineLimit(1)
                             Spacer(minLength: 0)
                         }
+                        .frame(height: rowHeight)
                     }
                 }
             }

@@ -93,6 +93,44 @@ final class NotasUITests: XCTestCase {
         XCTAssertGreaterThan(card.frame.height, initial.height * 1.7)
     }
 
+    func testVistaPreviaDeSeisElementosRespetaHuecoDeRejilla() {
+        let app = freshApp()
+        app.launchEnvironment["NOTAS_UI_TEST_CARD_PREVIEW"] = "1"
+        app.launch()
+        let top = app.descendants(matching: .any)["home-card-Casa de prueba"].firstMatch
+        let list = app.descendants(matching: .any)["home-card-Lista de prueba"].firstMatch
+        let note = app.descendants(matching: .any)["home-card-Nota de prueba"].firstMatch
+        let below = app.descendants(matching: .any)["home-card-Tarjeta siguiente"].firstMatch
+        XCTAssertTrue(top.waitForExistence(timeout: 10))
+        XCTAssertTrue(list.exists && note.exists && below.exists)
+        let first = list.staticTexts["Entrada de prueba 1"].firstMatch
+        let sixth = list.staticTexts["Entrada de prueba 6"].firstMatch
+
+        func assertGridGap() {
+            XCTAssertGreaterThan(list.frame.minY - top.frame.maxY, 6)
+            XCTAssertGreaterThan(note.frame.minX - list.frame.maxX, 6)
+            XCTAssertGreaterThan(below.frame.minY - list.frame.maxY, 6)
+            XCTAssertEqual(top.frame.height, list.frame.height, accuracy: 4)
+            XCTAssertTrue(first.exists)
+            XCTAssertTrue(list.frame.contains(first.frame))
+            XCTAssertFalse(sixth.exists, "La miniatura cuadrada no puede dibujar la sexta fila fuera de su sitio")
+        }
+
+        shot(app, "25-rejilla-lista-de-seis")
+        assertGridGap()
+        XCTAssertTrue(list.staticTexts["6"].exists, "El contador conserva todos los elementos")
+        list.press(forDuration: 0.7)
+        let done = app.buttons["done-editing"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["resize-Lista de prueba"].firstMatch.exists)
+        shot(app, "26-rejilla-lista-de-seis-edicion")
+        assertGridGap()
+        done.tap()
+        list.tap()
+        XCTAssertTrue(app.staticTexts["Entrada de prueba 6"].waitForExistence(timeout: 5))
+        shot(app, "27-lista-completa")
+    }
+
     func testReordenarCajonCambiaInicioYDeslizarRevelaPapelera() {
         let app = launchFreshApp()
         let menu = app.buttons["menu"]
