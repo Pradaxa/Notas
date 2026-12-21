@@ -23,15 +23,36 @@ jobs:
           brew install xcodegen
           xcodegen
 
+      - name: Arrancar el simulador iPhone
+        timeout-minutes: 14
+        run: |
+          python3 -u <<'PYTHON'
+          import json, os, subprocess
+          devices = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '-j'], timeout=45))['devices']
+          iphones = [device for runtime, models in devices.items() if 'iOS-26' in runtime
+                     for device in models if device['name'].startswith('iPhone')]
+          iphones.sort(key=lambda device: device['name'] != 'iPhone 17 Pro')
+          for device in iphones[:2]:
+              print('Arrancando:', device['name'], device['udid'], flush=True)
+              try:
+                  subprocess.run(['xcrun', 'simctl', 'bootstatus', device['udid'], '-b'], check=True, timeout=330)
+              except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as err:
+                  print('No arrancó:', type(err).__name__, flush=True)
+                  continue
+              with open(os.environ['GITHUB_ENV'], 'a') as env:
+                  print('NOTAS_SIM_DEVICE=' + device['udid'], file=env)
+              break
+          else:
+              raise SystemExit('No arrancó ningún simulador iPhone con iOS 26')
+          PYTHON
+
       - name: Pruebas de interfaz en iPhone
-        timeout-minutes: 30
+        timeout-minutes: 25
         run: |
           set -eo pipefail
-          DEVICE=$(xcrun simctl list devices available -j | jq -er '[.devices | to_entries[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | .[0].udid')
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
+          echo "Ejecutando XCTest en $NOTAS_SIM_DEVICE"
           xcodebuild test -project Notas.xcodeproj -scheme Notas \
-            -destination "platform=iOS Simulator,id=$DEVICE" \
+            -destination "platform=iOS Simulator,id=$NOTAS_SIM_DEVICE" \
             -derivedDataPath build-sim -parallel-testing-enabled NO \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
             -maximum-test-execution-time-allowance 180 \
@@ -46,7 +67,7 @@ jobs:
 
       - name: Comprobar captura antes de soltar
         run: |
-          DATA=$(xcrun simctl get_app_container booted com.pradaxa.notas data)
+          DATA=$(xcrun simctl get_app_container "$NOTAS_SIM_DEVICE" com.pradaxa.notas data)
           test -s "$DATA/Documents/reorder-held.png"
           mkdir -p xctest-capturas
           cp "$DATA/Documents/reorder-held.png" xctest-capturas/31-arrastre-en-vivo.png
