@@ -174,7 +174,8 @@ final class NotasUITests: XCTestCase {
         assertOrder(final)
         app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Hecho")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Ya comprado"].waitForExistence(timeout: 5))
-        let listText = app.staticTexts["Aguacates"]
+        let detail = app.scrollViews.containing(.textField, identifier: "note-title").firstMatch
+        let listText = detail.staticTexts["Aguacates"]
         listText.tap()
         XCTAssertTrue(app.buttons["Eliminar"].waitForExistence(timeout: 5))
         app.navigationBars.buttons["Cerrar"].firstMatch.tap()
@@ -194,8 +195,8 @@ final class NotasUITests: XCTestCase {
         XCTAssertTrue(handle.waitForExistence(timeout: 6))
         let startY = app.staticTexts["Fila de prueba 9"].frame.midY
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.945))
-        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 1.2)
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.963))
+        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 2.4)
         XCTAssertLessThan(app.staticTexts["Fila de prueba 9"].frame.midY, startY - 40)
         XCTAssertGreaterThan(handle.frame.midY, app.staticTexts["Fila de prueba 16"].frame.midY)
         shot(app, "30-autodesplazamiento-del-tirador")
