@@ -177,7 +177,7 @@ final class NotasUITests: XCTestCase {
         let listText = app.staticTexts["Aguacates"]
         listText.tap()
         XCTAssertTrue(app.buttons["Eliminar"].waitForExistence(timeout: 5))
-        app.buttons["Cerrar"].tap()
+        app.navigationBars.buttons["Cerrar"].firstMatch.tap()
         open("Ideas")
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "list-reorder-")).firstMatch.exists)
     }

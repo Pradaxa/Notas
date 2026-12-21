@@ -34,7 +34,6 @@ struct ReorderableItems: View {
                     .offset(y: lifted ? 0 : (drag?.offset(for: item.id) ?? 0))
                     .animation(drag != nil && !settling ? spring : nil, value: drag?.target)
                     .offset(y: lifted ? fingerOffset : 0)
-                    .accessibilityIdentifier("list-item-\(item.text)")
                     .zIndex(lifted ? 1 : 0)
             }
         }
