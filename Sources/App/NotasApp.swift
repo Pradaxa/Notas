@@ -18,6 +18,19 @@ struct NotasApp: App {
                 s.makeCard(title: "Prueba \(index)", icon: nil, color: nil, size: "wide", kind: "note")
             }
         }
+        if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_REORDER"] != nil,
+           ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil,
+           !s.cards.contains(where: { $0.title == "Lista para ordenar" }) {
+            var oranges = Item(text: "Naranjas")
+            oranges.sub = [SubItem(text: "Para hacer zumo")]
+            var done = Item(text: "Ya comprado")
+            done.done = true
+            s.cards.append(Card(title: "Lista para ordenar", icon: "cart.fill", color: "mint", size: "wide", kind: "list",
+                                items: [oranges, done, Item(text: "Aguacates"), Item(text: "Manzanas"), Item(text: "Arándanos")]))
+            s.cards.append(Card(title: "Lista larga", icon: "list.bullet", color: "lilac", size: "wide", kind: "list",
+                                items: (1...28).map { Item(text: "Fila de prueba \($0)") }))
+            s.save()
+        }
         if ProcessInfo.processInfo.environment["NOTAS_UI_TEST_CARD_PREVIEW"] != nil,
            ProcessInfo.processInfo.environment["NOTAS_UI_TEST_STORE"] != nil {
             s.cards = [

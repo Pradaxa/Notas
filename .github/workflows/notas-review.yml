@@ -44,6 +44,13 @@ jobs:
             xcrun xcresulttool export attachments --path NotasUITests.xcresult --output-path xctest-capturas
           fi
 
+      - name: Comprobar captura antes de soltar
+        run: |
+          DATA=$(xcrun simctl get_app_container booted com.pradaxa.notas data)
+          test -s "$DATA/Documents/reorder-held.png"
+          mkdir -p xctest-capturas
+          cp "$DATA/Documents/reorder-held.png" xctest-capturas/31-arrastre-en-vivo.png
+
       - name: Build IPA (sin firmar)
         run: |
           xcodebuild \
@@ -53,8 +60,8 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
-            MARKETING_VERSION="0.1.48" \
-            CURRENT_PROJECT_VERSION="48" \
+            MARKETING_VERSION="0.1.49" \
+            CURRENT_PROJECT_VERSION="49" \
             build
 
       - name: Empaquetar IPA

@@ -282,6 +282,21 @@ final class Store: ObservableObject {
         save()
         return item
     }
+    func reorderItems(cardId: String, ids: [String], done: Bool) {
+        guard let index = idx(cardId), !cards[index].isNote else { return }
+        let items = cards[index].items
+        let slots = items.indices.filter { items[$0].done == done }
+        let oldIDs = slots.map { items[$0].id }
+        guard ids != oldIDs, ids.count == oldIDs.count, Set(ids) == Set(oldIDs) else { return }
+        let byID = Dictionary(slots.map { (items[$0].id, items[$0]) }, uniquingKeysWith: { first, _ in first })
+        var proposed = cards
+        for (slot, id) in zip(slots, ids) {
+            guard let item = byID[id] else { return }
+            proposed[index].items[slot] = item
+        }
+        if writeCards(proposed) { cards = proposed }
+    }
+
     func toggleItem(cardId: String, itemId: String) {
         guard let i = idx(cardId), let j = cards[i].items.firstIndex(where: { $0.id == itemId }) else { return }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { cards[i].items[j].done.toggle() }

@@ -131,6 +131,76 @@ final class NotasUITests: XCTestCase {
         shot(app, "27-lista-completa")
     }
 
+    func testArrastrarElementosConTiradorYPersistirOrden() {
+        let app = freshApp()
+        app.launchEnvironment["NOTAS_UI_TEST_REORDER"] = "1"
+        app.launch()
+        func open(_ name: String) {
+            let menu = app.buttons["menu"]
+            XCTAssertTrue(menu.waitForExistence(timeout: 10))
+            menu.tap()
+            let button = app.buttons["drawer-card-\(name)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 6))
+            button.tap()
+        }
+        func grip(_ name: String) -> XCUIElement {
+            app.descendants(matching: .any)["list-reorder-\(name)"].firstMatch
+        }
+        func assertOrder(_ names: [String]) {
+            let rows = names.map { grip($0) }
+            for row in rows { XCTAssertTrue(row.waitForExistence(timeout: 5)) }
+            for (above, below) in zip(rows, rows.dropFirst()) {
+                XCTAssertLessThan(above.frame.midY, below.frame.midY)
+            }
+        }
+        let starting = ["Naranjas", "Aguacates", "Manzanas", "Arándanos"]
+        open("Lista para ordenar")
+        assertOrder(starting)
+        shot(app, "28-tiradores-en-lista")
+        let top = grip("Naranjas").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let bottom = grip("Arándanos").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        top.press(forDuration: 0.2, thenDragTo: bottom, withVelocity: .slow, thenHoldForDuration: 0.8)
+        assertOrder(["Aguacates", "Manzanas", "Arándanos", "Naranjas"])
+        XCTAssertGreaterThan(app.staticTexts["Para hacer zumo"].frame.midY, grip("Naranjas").frame.midY)
+        shot(app, "29-reordenado-hacia-abajo")
+        let up = grip("Arándanos").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let first = grip("Aguacates").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+        up.press(forDuration: 0.15, thenDragTo: first, withVelocity: .default, thenHoldForDuration: 0.15)
+        let final = ["Arándanos", "Aguacates", "Manzanas", "Naranjas"]
+        assertOrder(final)
+        app.terminate()
+        app.launch()
+        open("Lista para ordenar")
+        assertOrder(final)
+        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Hecho")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Ya comprado"].waitForExistence(timeout: 5))
+        let listText = app.staticTexts["Aguacates"]
+        listText.tap()
+        XCTAssertTrue(app.buttons["Eliminar"].waitForExistence(timeout: 5))
+        app.buttons["Cerrar"].tap()
+        open("Ideas")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "list-reorder-")).firstMatch.exists)
+    }
+
+    func testArrastrarHastaBordeDesplazaLaLista() {
+        let app = freshApp()
+        app.launchEnvironment["NOTAS_UI_TEST_REORDER"] = "edge"
+        app.launch()
+        app.buttons["menu"].tap()
+        let button = app.buttons["drawer-card-Lista larga"]
+        XCTAssertTrue(button.waitForExistence(timeout: 6))
+        button.tap()
+        let handle = app.descendants(matching: .any)["list-reorder-Fila de prueba 1"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 6))
+        let startY = app.staticTexts["Fila de prueba 9"].frame.midY
+        let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.945))
+        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 1.2)
+        XCTAssertLessThan(app.staticTexts["Fila de prueba 9"].frame.midY, startY - 40)
+        XCTAssertGreaterThan(handle.frame.midY, app.staticTexts["Fila de prueba 16"].frame.midY)
+        shot(app, "30-autodesplazamiento-del-tirador")
+    }
+
     func testReordenarCajonCambiaInicioYDeslizarRevelaPapelera() {
         let app = launchFreshApp()
         let menu = app.buttons["menu"]

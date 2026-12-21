@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import AVKit
+import UIKit
 
 struct DetailView: View {
     let cardId: String
@@ -82,7 +83,7 @@ struct ListContent: View {
                 Text("Aún no hay nada. Añade algo abajo o díselo a la IA desde el inicio.")
                     .foregroundColor(.secondary).padding(.vertical, 16)
             }
-            ForEach(open) { item in ItemRow(cardId: card.id, item: item, accent: Palette.accent(card.color)) }
+            itemRows(open)
             HStack(spacing: 10) {
                 Image(systemName: "plus").foregroundColor(.secondary)
                 TextField("Añadir elemento", text: $newItem)
@@ -113,11 +114,21 @@ struct ListContent: View {
                     .frame(minHeight: 44)
                 }
                 if doneOpen {
-                    ForEach(done) { item in ItemRow(cardId: card.id, item: item, accent: Palette.accent(card.color)) }
+                    itemRows(done)
                 }
             }
         }
     }
+    @ViewBuilder private func itemRows(_ items: [Item]) -> some View {
+        if card.isNote || items.count < 2 {
+            ForEach(items) { item in
+                ItemRow(cardId: card.id, item: item, accent: Palette.accent(card.color))
+            }
+        } else {
+            ReorderableItems(card: card, items: items)
+        }
+    }
+
     func add() {
         let v = newItem.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !v.isEmpty else { return }
@@ -132,6 +143,7 @@ struct ItemRow: View {
     let cardId: String
     let item: Item
     let accent: Color
+    var reorder: ItemReorderHandle? = nil
     @EnvironmentObject var store: Store
     @State private var selected = false
     @State private var editText = ""
@@ -182,6 +194,7 @@ struct ItemRow: View {
                         }
                 }
                 Spacer(minLength: 0)
+                reorder
             }
             if selected {
                 HStack(spacing: 8) {

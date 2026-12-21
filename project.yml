@@ -21,6 +21,7 @@ targets:
       - path: Sources/App/AI.swift
       - path: Sources/App/HomeView.swift
       - path: Sources/App/DetailView.swift
+      - path: Sources/App/ItemReordering.swift
       - path: Sources/App/Info.plist
       - path: Sources/Shared/SharedInbox.swift
       - path: Resources/Assets.xcassets
